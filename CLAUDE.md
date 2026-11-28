@@ -49,8 +49,9 @@ per-platform library names).
 
 - **Decouple physics from rendering.** Fixed-step physics/FC loop with an accumulator;
   render frames interpolate between the two most recent physics states.
-- **Parameterizable tick rate.** Physics/FC step is a setting (default 500 Hz; range
-  ~250–2000 Hz). FC loop rate may be an integer multiple of the physics rate — keep explicit.
+- **Parameterizable tick rate.** Physics/FC step is a setting (default 500 Hz,
+  provisional until the M2 tick-rate experiment; range ~250–2000 Hz). FC loop rate may be
+  an integer multiple of the physics rate — keep explicit.
 - **Drone parameters are DATA** (resource/JSON the tuning UI edits), never hardcoded.
 - **Aerodynamics = pluggable force/torque contributors** (drag, ground effect, prop wash...),
   so new effects drop in without touching the integrator.
@@ -62,13 +63,14 @@ per-platform library names).
 ## Flight model summary (see SPEC.md §5 for detail)
 
 - 6-DOF rigid body (configurable mass + inertia tensor).
-- Motors: command → RPM with first-order lag; thrust ∝ RPM²; reaction yaw torque. Battery
-  sag is a stubbed hook for later.
+- Motors: voltage-driven DC model (duty·V_bus, KV, R, rotor inertia) → RPM; thrust ∝ RPM²;
+  full motor torque reacts on the frame. Battery sag (OCV − I·R_pack) is modelled from M1.
 - Quad-X mixer with saturation handling.
 - Flight controller: gyro → per-axis rate PID (P, I with anti-windup hook, D with lowpass);
   gyro + D-term filters; Betaflight/Actual rate curves (RC rate, super rate, expo).
 - Modes: Acro (rate), Angle (self-leveling), Horizon (blend). No GPS modes.
-- Aerodynamics v1: linear + quadratic drag, ground effect, simple prop wash.
+- Aerodynamics v1: linear + quadratic drag, ground effect, per-rotor prop wash
+  (uncorrelated thrust noise gated by descent rate).
 
 ## Code style
 

@@ -73,8 +73,9 @@ get the **architecture** right so fidelity becomes a tuning problem, not a rewri
   accumulator; render frames interpolate between the last two physics states for smooth
   visuals independent of frame rate.
 - **Parameterizable tick rate.** Expose the physics/FC step as a setting (e.g. start at
-  500 Hz; allow 250–2000 Hz). The flight controller loop rate may be the physics rate or an
-  integer multiple — make this explicit and configurable.
+  500 Hz — provisional, settled by the M2 tick-rate experiment; allow 250–2000 Hz). The
+  flight controller loop rate may be the physics rate or an integer multiple — make this
+  explicit and configurable.
 - **Latency-conscious present path** (see §8): late input sampling, minimal buffering,
   configurable v-sync and fps cap.
 - Sim core exposes a clean state struct (position, orientation quaternion, linear & angular
@@ -91,9 +92,26 @@ Implement a 6-DOF rigid-body quad, built from composable pieces so each can be i
 
 **Motors & mixer**
 - Quad-X layout. Four motors, each with a position and spin direction.
-- Each motor: commanded value → RPM with a first-order time constant (motor + ESC lag).
-  Thrust ≈ k·RPM²; reaction yaw torque ∝ thrust/RPM. Design a hook for battery voltage sag
-  reducing max RPM under load (stub for v1, wired for later).
+- Each motor is a **voltage-driven DC motor model** (inductance neglected), so lag, the
+  voltage-limited max RPM and reaction torque come from physical parameters, not tuned
+  time constants:
+  - Current `i = (duty·V_bus − k_e·ω) / R`; rotor `J_r·ω̇ = k_t·i − k_q·ω²`, with
+    `k_t = k_e = 60 / (2π·KV)` (SI). Thrust ≈ `k_T·ω²`.
+  - Parameters (data, per preset): KV, lumped resistance R, rotor inertia J_r, k_q, k_T —
+    fitted from thrust-stand points.
+  - An `active_braking` flag lets current go negative (ESC "damped light"); when off,
+    current clamps at zero and the motor coasts down.
+  - The full motor torque `k_t·i` reacts on the frame, so yaw includes the rotor
+    acceleration term. Keep that term toggleable for A/B testing.
+  - The motor interface takes duty, bus voltage and axial airspeed and returns thrust, body
+    torque and current. Axial airspeed is unused until M5 (thrust falling with airspeed).
+  - Keep a plain first-order lag (exact discretisation `1 − e^(−dt/τ)`) as a swappable
+    baseline for tests.
+- **Battery (v1, not a stub):** `V_bus = N_cells·OCV(SoC) − I_total·R_pack`, with OCV from a
+  lookup table and `I_total` the summed motor current. Use the previous tick's bus voltage
+  to avoid an algebraic loop. Cell count, capacity and pack resistance are preset data.
+  Sag therefore reduces max RPM under load. A slow sag-recovery (RC) branch is left for
+  later.
 - Standard quad-X mixer: throttle + roll/pitch/yaw demands → per-motor commands, with
   motor saturation/clipping and air-mode-style handling.
 
@@ -114,8 +132,14 @@ Implement a 6-DOF rigid-body quad, built from composable pieces so each can be i
   - **Drag:** linear + quadratic body drag (v1).
   - **Ground effect:** thrust efficiency rises near ground as a function of height / rotor
     radius (v1).
-  - **Prop wash:** disturbance torque/force when descending through the craft's own
-    downwash (v1, simple model; flag for refinement).
+  - **Prop wash:** per-rotor thrust disturbance when descending through the craft's own
+    downwash (v1). For each rotor, take the axial and in-plane airspeed normalised by the
+    hover induced velocity `v_h = √(T / (2ρA))`. In the descent band (roughly 0.5–1.5 `v_h`
+    of descent, fading out as in-plane speed passes ~0.75–0.95 `v_h`), apply a mean thrust
+    loss (capped near 20%) multiplied by **independent, band-limited noise per rotor**. The
+    noise must be uncorrelated between rotors: differential thrust gives the roll/pitch
+    wobble, while common-mode noise only bobs the quad. Amplitude, frequency band and an
+    overall strength slider (0 = off) are tunable data.
   - (Later: turbulence, wind, blade-flapping, etc. — just new contributors.)
 
 ## 6. Drone classes / presets
@@ -151,7 +175,7 @@ Make adding a new class a matter of new data, not new code.
 - **Free fly:** open procedurally generated environment.
 - **Time trials:** a procedurally generated **gate course** (seeded for reproducibility) —
   ordered gates/checkpoints, start/finish, lap & split timing, best-time tracking, restart.
-- Simple OSD/HUD: timer, speed, armed state, current mode, battery (cosmetic for now).
+- Simple OSD/HUD: timer, speed, armed state, current mode, battery voltage (from the sag model).
 
 ## 10. Tuning UI (full exposure)
 
@@ -182,14 +206,22 @@ save/load to disk.
 GDExtension that loads and prints from C++. Builds on Windows + Linux. Acceptance: blank
 Godot window with the C++ extension confirmed loaded.
 
-**M1 — Rigid body + motors + mixer.** 6-DOF integrator, motor model (RPM lag, thrust,
-reaction torque), quad-X mixer. Drive throttle directly (no FC yet). Render a placeholder
-drone with **interpolation** between physics states. Unit tests for integrator & mixer.
-Acceptance: drone responds to direct motor input; physics decoupled from fps.
+**M1 — Rigid body + motors + battery + mixer.** 6-DOF integrator, voltage-driven motor
+model (thrust, reaction torque, braking flag) fed by the battery sag model (§5), quad-X
+mixer. Drive throttle directly (no FC yet). Render a placeholder drone with
+**interpolation** between physics states. Unit tests for integrator, motor, battery &
+mixer. Acceptance: drone responds to direct motor input; physics decoupled from fps;
+full-throttle RPM, thrust and current match the preset's thrust-stand point; bus voltage
+sags under load and lowers max RPM.
 
 **M2 — Flight controller (Acro).** Gyro, per-axis rate PID with filters, Betaflight rates
 for setpoints, arm/disarm. Fly with keyboard/gamepad. Tests for PID & rate curves.
-Acceptance: controllable acro flight that feels rate-based.
+Ends with a **tick-rate experiment**: Betaflight's default gyro lowpass cutoffs
+(250–500 Hz) sit at or above the 250 Hz Nyquist limit of a 500 Hz FC loop, so run the same
+step inputs with the FC at 500 Hz, 1 kHz, 2 kHz and 4 kHz (physics at the FC rate or an
+integer divisor) and compare step responses. Acceptance: controllable acro flight that
+feels rate-based; a recorded decision, with the step-response plots, on the default
+physics/FC rate (§4's 500 Hz default is provisional until then).
 
 **M3 — Input (RadioMaster Pocket).** Read TX as USB joystick, channel-mapping UI, endpoint
 calibration + deadband, persisted. Acceptance: fly with the Pocket; mapping survives restart.
@@ -198,9 +230,10 @@ calibration + deadband, persisted. Acceptance: fly with the Pocket; mapping surv
 filters; drone presets (5" + tinywhoop) as data. Acceptance: switch modes in flight; edit
 and save tunes live.
 
-**M5 — Aerodynamics + configurable tick.** Pluggable drag, ground effect, prop wash;
-expose physics tick rate setting. Acceptance: visible ground effect & prop-wash behavior;
-tick rate adjustable.
+**M5 — Aerodynamics + configurable tick.** Pluggable drag, ground effect, per-rotor
+prop wash (§5); expose physics tick rate setting. Acceptance: visible ground effect;
+roll/pitch wobble appears when throttling up after a dive and vanishes with the prop-wash
+strength slider at zero; tick rate adjustable.
 
 **M6 — Maps & modes.** Procedural free-fly environment; seeded procedural gate course;
 time-trial timing (laps/splits/best), restart; OSD/HUD. Acceptance: complete a timed run.
