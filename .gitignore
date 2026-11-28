@@ -21,3 +21,6 @@ godot/.godot/
 .idea/
 *.swp
 .DS_Store
+
+# Test build output
+build/

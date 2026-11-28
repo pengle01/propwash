@@ -38,12 +38,28 @@ scons platform=linux target=template_debug
 # Windows (from a Developer Command Prompt, debug) — not yet machine-verified
 scons platform=windows target=template_debug
 
+# Sim-core unit tests (engine-free; builds and runs build/tests/propwash_tests)
+scons tests
+
 # Run: open the Godot project in the editor, or
 godot --path godot/
 ```
 
 The extension builds into `godot/bin/` (see `godot/bin/propwash.gdextension` for the
 per-platform library names).
+
+## Layout
+
+- `src/core/` — engine-free sim: maths, rigid body + integrators, motor, battery, mixer,
+  force contributors, `QuadSim`, fixed-step loop, preset loader. **No Godot includes here.**
+- `src/` — the Godot bridge (`SimCore` node): owns the fixed-step loop and interpolation.
+- `tests/` — unit tests for `src/core/` with a tiny built-in harness (no test dependency).
+- `godot/presets/*.json` — drone parameters. The game and the tests load the same files.
+- `godot/main.gd` — test scene glue: keyboard input, placeholder drone, HUD.
+
+Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands: roll + =
+right, pitch + = nose up, yaw + = nose right. Rotor order follows Betaflight (1 rear right,
+2 front right, 3 rear left, 4 front left).
 
 ## Architecture rules (do not violate without asking)
 
@@ -103,6 +119,10 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
 
 ## Status
 
-- Current milestone: **M0 — in progress** (scaffold: Godot project + GDExtension that
-  loads and prints from C++; Linux build verified, Windows build pending a Windows machine).
+- **M0 — scaffold:** done on Linux; Windows build still pending a Windows machine.
+- **M1 — rigid body + motors + battery + mixer:** implemented and verified on Linux
+  (38 core tests pass; scene flies with direct motor input). Windows not yet verified.
+  The 5-inch preset's motor constants are fitted to a vendor thrust-stand point; its
+  inertia, rotor inertia, current limit and battery values are estimates (see the preset).
+- Next: **M2 — flight controller (Acro)**, ending with the tick-rate experiment.
 - License: MIT.

@@ -54,6 +54,9 @@ scons platform=linux target=template_debug
 
 # Windows (Developer Command Prompt, debug)
 scons platform=windows target=template_debug
+
+# Unit tests for the simulation core (no Godot needed)
+scons tests
 ```
 
 Then open the Godot project in the editor to run.
