@@ -25,6 +25,10 @@ var sticks := {}
 # toggle = a momentary button that flips the state on each press.
 var switches := {}
 
+# Axes that have reported a value. A controller reports nothing for an axis
+# until it first moves, so an untouched axis reads 0 whatever its position.
+var _axis_seen := {}
+
 # Raw input, replaceable so the mapper can be tested without hardware.
 var axis_source: Callable = func(dev: int, axis: int) -> float:
 	return Input.get_joy_axis(dev, axis as JoyAxis)
@@ -56,6 +60,7 @@ func reset_to_defaults() -> void:
 func select_device(new_device: int, name: String) -> bool:
 	device = new_device
 	device_name = name
+	_axis_seen = {}
 	if load_mapping():
 		return true
 	reset_to_defaults()
@@ -67,7 +72,22 @@ func has_device() -> bool:
 
 
 func raw_axis(axis: int) -> float:
-	return axis_source.call(device, axis) if has_device() else 0.0
+	if not has_device():
+		return 0.0
+	var value: float = axis_source.call(device, axis)
+	if value != 0.0:
+		_axis_seen[axis] = true
+	return value
+
+
+# False until the throttle axis has reported a position (see _axis_seen).
+func throttle_seen() -> bool:
+	return _axis_seen.has(int(sticks["throttle"]["axis"]))
+
+
+func has_saved_mapping() -> bool:
+	var file := ConfigFile.new()
+	return file.load(config_path) == OK and file.has_section(_section())
 
 
 func raw_button(button: int) -> bool:
@@ -79,6 +99,8 @@ func stick(name: String) -> float:
 	var c: Dictionary = sticks[name]
 	var raw := raw_axis(c["axis"])
 	if name == "throttle":
+		if not _axis_seen.has(int(c["axis"])):
+			return 0.0 # position unknown: read as throttle down, never as half
 		return calibrate_throttle(raw, c["min"], c["max"], c["invert"])
 	return calibrate_centred(raw, c["min"], c["center"], c["max"], c["invert"], deadband)
 

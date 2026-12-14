@@ -91,6 +91,12 @@ func test_default_gamepad_mapping() -> void:
 	buttons[JOY_BUTTON_A] = true
 	check(mapper.switch_on("arm"), "arm button pressed")
 	check(mapper.switches["arm"]["toggle"], "gamepad arm is a toggle")
+	# A controller reports nothing for an axis until it moves: read that as throttle down.
+	var fresh := fake_mapper()
+	near(fresh.read_sticks()[0], 0.0, "unreported throttle reads as zero")
+	check(not fresh.throttle_seen(), "throttle not seen yet")
+	axes[JOY_AXIS_LEFT_Y] = 0.01
+	check(fresh.read_sticks()[0] > 0.4 and fresh.throttle_seen(), "throttle read once it reports")
 	var none := StickMapper.new()
 	near(none.read_sticks()[1], 0.0, "no device reads as centred")
 

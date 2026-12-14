@@ -145,6 +145,11 @@ func open() -> void:
 	show()
 
 
+func start_wizard() -> void:
+	_on_start()
+	_error.text = "This controller has not been set up yet. Follow the steps below."
+
+
 func close() -> void:
 	wizard.cancel()
 	hide()

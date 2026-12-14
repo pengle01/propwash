@@ -147,8 +147,12 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   throttle curve. Known gap: the loop tolerates ~12× stock P/D before oscillating, far more
   than a real quad, because sensor/ESC delays and noise are not modelled.
 - **M3 — input:** controller mapping, wizard, calibration, deadband and per-device
-  persistence implemented; verified on Linux with a simulated controller only (GDScript
-  tests + scripted flight). **Not yet tried with a real RadioMaster Pocket or gamepad**,
-  and not on Windows. The mode switch is mapped but does nothing until M4.
+  persistence implemented. Linux: tests pass, and the wizard + a flight were run through
+  Godot's real input path with a virtual (uinput) copy of the Pocket; the owner has run the
+  wizard on a real RadioMaster Pocket (flight result not yet confirmed). Windows untested.
+  Godot quirks on Linux: the Pocket is treated as a gamepad, so axes arrive reordered
+  (throttle as a 0..1 trigger axis, channels 7–8 dropped), and an axis reads 0 until it
+  first moves — an unreported throttle is read as zero. A controller with no saved setup
+  opens the wizard automatically. The mode switch does nothing until M4.
 - Next: **M4 — Angle & Horizon + tuning UI + presets**.
 - License: MIT.

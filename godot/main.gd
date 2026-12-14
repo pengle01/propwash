@@ -118,8 +118,13 @@ func _pick_controller() -> void:
 		return
 	var saved := mapper.select_device(chosen, Input.get_joy_name(chosen))
 	arm_switch_was_on = mapper.switch_on("arm") # a switch left on must be cycled before it arms
-	_say("Controller: %s (%s). F1: controller setup." % [
-		mapper.device_name, "saved mapping" if saved else "default gamepad mapping, not set up yet"])
+	if saved:
+		_say("Controller: %s (saved setup). Move the throttle once before arming." % mapper.device_name)
+	else:
+		# A radio's axes are in no fixed order, so it cannot fly before it is set up.
+		sim.set_armed(false)
+		setup_panel.open()
+		setup_panel.start_wizard()
 
 
 # A latching arm switch arms and disarms directly; a push button toggles.
@@ -184,6 +189,8 @@ func _toggle_arm() -> void:
 		sim.set_armed(false)
 	elif not sim.set_armed(true):
 		_say("Lower the throttle to arm.")
+	elif _controller_active() and not mapper.throttle_seen():
+		_say("Armed. Move the throttle up and back down once so the radio reports it.")
 
 
 func _reset() -> void:
