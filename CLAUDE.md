@@ -44,6 +44,10 @@ scons tests
 # Tick-rate experiment (prints tables, rewrites docs/img/tick-rate-*.svg)
 scons experiment
 
+# Controller-mapping tests (GDScript, headless; run --import once after cloning)
+godot --headless --path godot --import
+godot --headless --path godot -s res://tests/test_input.gd
+
 # Run: open the Godot project in the editor, or
 godot --path godot/
 ```
@@ -61,7 +65,10 @@ per-platform library names).
 - `tools/` — engine-free experiments (tick-rate comparison). `docs/` — their write-ups.
 - `godot/presets/*.json` — drone parameters and flight-controller tune (configurator
   number scales). The game and the tests load the same files.
-- `godot/main.gd` — test scene glue: keyboard/gamepad sticks, placeholder drone, HUD.
+- `godot/input/` — `StickMapper` (raw controller axes/buttons → calibrated channels, saved
+  per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
+- `godot/ui/input_setup.gd` — controller setup panel (F1). `godot/tests/` — GDScript tests.
+- `godot/main.gd` — test scene glue: controller/keyboard sticks, placeholder drone, HUD.
 
 Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands and
 controller axes: roll + = right, pitch + = nose up, yaw + = nose right. Stick input
@@ -139,5 +146,9 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   jitter reduction and duplicate-frame handling, dynamic notch / RPM filters, dynamic idle,
   throttle curve. Known gap: the loop tolerates ~12× stock P/D before oscillating, far more
   than a real quad, because sensor/ESC delays and noise are not modelled.
-- Next: **M3 — input (RadioMaster Pocket)**.
+- **M3 — input:** controller mapping, wizard, calibration, deadband and per-device
+  persistence implemented; verified on Linux with a simulated controller only (GDScript
+  tests + scripted flight). **Not yet tried with a real RadioMaster Pocket or gamepad**,
+  and not on Windows. The mode switch is mapped but does nothing until M4.
+- Next: **M4 — Angle & Horizon + tuning UI + presets**.
 - License: MIT.

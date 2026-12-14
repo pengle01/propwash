@@ -64,11 +64,13 @@ Then open the Godot project in the editor to run.
 ## Controls (RadioMaster Pocket)
 
 1. On the Pocket (EdgeTX), enable **USB Joystick / Game Controller** mode and plug in via USB.
-2. In the sim, open the input settings, **map channels** (roll, pitch, yaw, throttle, arm,
-   mode), and **calibrate** stick endpoints.
-3. Arm and fly. Mappings are saved between sessions.
+2. In the sim, press **F1** and choose **Run setup**. It asks you to move each stick and
+   switch in turn, which **maps the channels** (throttle, roll, pitch, yaw, arm, mode) and
+   **calibrates** the stick ends and centres.
+3. Arm and fly. The mapping is saved per controller and reloaded next time.
 
-No gamepad? Keyboard controls are available for testing the flight model.
+No radio? A gamepad works with a default Mode 2 layout (A arms), and the keyboard works
+for testing: Space arms, W/S throttle, A/D yaw, arrow keys pitch and roll.
 
 ## Roadmap
 

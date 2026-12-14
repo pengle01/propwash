@@ -1,9 +1,9 @@
 extends Node3D
 
-# Test scene: glue only. Samples keyboard and gamepad as transmitter sticks,
-# hands them and the frame time to the C++ sim, and moves a placeholder drone
-# to the interpolated pose. The flight controller and all physics live in the
-# SimCore extension.
+# Test scene: glue only. Reads the transmitter (or a gamepad, or the keyboard)
+# as sticks, hands them and the frame time to the C++ sim, and moves a
+# placeholder drone to the interpolated pose. The flight controller and all
+# physics live in the SimCore extension.
 
 const PRESET := "res://presets/five_inch.json"
 const START := Vector3(0.0, 0.03, 0.0)
@@ -13,7 +13,6 @@ const START := Vector3(0.0, 0.03, 0.0)
 const KEY_DEFLECTION := 0.45 # stick units; Alt held = full deflection
 const KEY_STICK_SPEED := 6.0 # stick units per second
 const THROTTLE_RATE := 0.5 # throttle change per second while a key is held
-const PAD_DEADZONE := 0.06
 const FPV_TILT_DEG := 25.0
 
 const TICK_RATES: Array[float] = [250.0, 500.0, 1000.0, 2000.0]
@@ -25,7 +24,10 @@ var throttle := 0.0
 var key_roll := 0.0
 var key_pitch := 0.0
 var key_yaw := 0.0
-var pad_active := false
+var mapper := StickMapper.new()
+var use_controller := true
+var arm_switch_was_on := false
+var setup_panel: InputSetupPanel
 var fps_cap_index := 0
 var message := ""
 var message_time := 0.0
@@ -43,6 +45,8 @@ func _ready() -> void:
 		return
 	sim.reset(START)
 	_build_drone()
+	Input.joy_connection_changed.connect(func(_device: int, _connected: bool) -> void: _pick_controller())
+	_pick_controller()
 
 
 func _process(delta: float) -> void:
@@ -52,6 +56,7 @@ func _process(delta: float) -> void:
 	# 1. Sample input, 2. step the controller and physics, 3. draw the interpolated pose.
 	var sticks := _read_sticks(delta)
 	sim.set_sticks(sticks[0], sticks[1], sticks[2], sticks[3])
+	_follow_arm_switch() # after the sticks, so the throttle check sees this frame's value
 	sim.advance(delta)
 
 	drone.transform = sim.get_interpolated_transform()
@@ -77,39 +82,82 @@ func _read_sticks(delta: float) -> Array[float]:
 	var yaw := key_yaw
 	var out_throttle := throttle
 
-	# Gamepad, Mode 2: left stick throttle/yaw, right stick pitch/roll. It takes
-	# over the throttle once a stick has been moved.
-	if not Input.get_connected_joypads().is_empty():
-		var pad := Input.get_connected_joypads()[0]
-		var lx := _pad_axis(pad, JOY_AXIS_LEFT_X)
-		var ly := _pad_axis(pad, JOY_AXIS_LEFT_Y)
-		var rx := _pad_axis(pad, JOY_AXIS_RIGHT_X)
-		var ry := _pad_axis(pad, JOY_AXIS_RIGHT_Y)
-		if absf(lx) + absf(ly) + absf(rx) + absf(ry) > 0.3:
-			pad_active = true
-		if pad_active:
-			out_throttle = clampf(0.5 - 0.5 * ly, 0.0, 1.0) # spring-centred stick: centre = 50%
-			roll = clampf(roll + rx, -1.0, 1.0)
-			pitch = clampf(pitch - ry, -1.0, 1.0) # stick up = forward
-			yaw = clampf(yaw + lx, -1.0, 1.0)
+	# A connected controller owns the throttle; the keyboard still adds to the
+	# other sticks. While the setup panel is open the sticks are held neutral.
+	if setup_panel.visible:
+		return [0.0, 0.0, 0.0, 0.0]
+	if _controller_active():
+		var pad := mapper.read_sticks()
+		out_throttle = pad[0]
+		roll = clampf(roll + pad[1], -1.0, 1.0)
+		pitch = clampf(pitch + pad[2], -1.0, 1.0)
+		yaw = clampf(yaw + pad[3], -1.0, 1.0)
 
 	return [out_throttle, roll, pitch, yaw]
 
 
-func _unhandled_input(event: InputEvent) -> void:
-	var button := event as InputEventJoypadButton
-	if button != null and button.pressed:
-		match button.button_index:
-			JOY_BUTTON_A:
-				_toggle_arm()
-			JOY_BUTTON_B:
-				_reset()
-		return
+func _controller_active() -> bool:
+	return use_controller and mapper.has_device()
 
+
+# Use the controller that was used last time if it is plugged in, else the first one.
+func _pick_controller() -> void:
+	var pads := Input.get_connected_joypads()
+	if pads.is_empty():
+		if mapper.has_device():
+			_say("Controller disconnected. Keyboard control.")
+			sim.set_armed(false)
+		mapper.device = -1
+		return
+	var chosen: int = pads[0]
+	var last := mapper.last_device_name()
+	for pad in pads:
+		if Input.get_joy_name(pad) == last:
+			chosen = pad
+	if chosen == mapper.device and Input.get_joy_name(chosen) == mapper.device_name:
+		return
+	var saved := mapper.select_device(chosen, Input.get_joy_name(chosen))
+	arm_switch_was_on = mapper.switch_on("arm") # a switch left on must be cycled before it arms
+	_say("Controller: %s (%s). F1: controller setup." % [
+		mapper.device_name, "saved mapping" if saved else "default gamepad mapping, not set up yet"])
+
+
+# A latching arm switch arms and disarms directly; a push button toggles.
+func _follow_arm_switch() -> void:
+	if not _controller_active() or setup_panel.visible:
+		return
+	var on := mapper.switch_on("arm")
+	if on == arm_switch_was_on:
+		return
+	arm_switch_was_on = on
+	if mapper.switches["arm"]["toggle"]:
+		if on:
+			_toggle_arm()
+	elif on:
+		if not sim.set_armed(true):
+			_say("Lower the throttle, then switch arm off and on again.")
+	else:
+		sim.set_armed(false)
+
+
+func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
+	if key.keycode == KEY_F1:
+		if setup_panel.visible:
+			setup_panel.close()
+		else:
+			sim.set_armed(false)
+			setup_panel.open()
+		return
+	if setup_panel.visible:
+		return
 	match key.keycode:
+		KEY_G:
+			use_controller = not use_controller
+			sim.set_armed(false)
+			_say("Controller %s." % ("on" if use_controller else "off: keyboard control"))
 		KEY_SPACE:
 			_toggle_arm()
 		KEY_R:
@@ -140,7 +188,6 @@ func _toggle_arm() -> void:
 
 func _reset() -> void:
 	throttle = 0.0
-	pad_active = false
 	sim.reset(START)
 
 
@@ -151,13 +198,6 @@ func _say(text: String) -> void:
 
 func _axis(positive: Key, negative: Key) -> float:
 	return float(Input.is_key_pressed(positive)) - float(Input.is_key_pressed(negative))
-
-
-func _pad_axis(pad: int, axis: JoyAxis) -> float:
-	var value := Input.get_joy_axis(pad, axis)
-	if absf(value) < PAD_DEADZONE:
-		return 0.0
-	return signf(value) * (absf(value) - PAD_DEADZONE) / (1.0 - PAD_DEADZONE)
 
 
 func _update_camera(delta: float) -> void:
@@ -181,7 +221,7 @@ func _update_hud(sticks: Array[float]) -> void:
 	var lines: Array[String] = [
 		"%s   Acro   %s" % [t["name"], "ARMED" if t["armed"] else "disarmed (Space to arm)"],
 		"sticks   throttle %3d%%   roll %+.2f   pitch %+.2f   yaw %+.2f%s" % [
-			roundi(sticks[0] * 100.0), sticks[1], sticks[2], sticks[3], "   (gamepad)" if pad_active else ""],
+			roundi(sticks[0] * 100.0), sticks[1], sticks[2], sticks[3], "   (controller)" if _controller_active() else "   (keyboard)"],
 		"rate deg/s   roll %+5d / %+5d   pitch %+5d / %+5d   yaw %+5d / %+5d   (commanded / actual)" % [
 			roundi(setpoint[0]), roundi(gyro[0]), roundi(setpoint[1]), roundi(gyro[1]), roundi(setpoint[2]), roundi(gyro[2])],
 		"rpm %6d %6d %6d %6d   thrust %5.1f N  (weight %.1f N)" % [rpm[0], rpm[1], rpm[2], rpm[3], t["thrust_n"], t["weight_n"]],
@@ -193,8 +233,7 @@ func _update_hud(sticks: Array[float]) -> void:
 			roundi(Engine.get_frames_per_second()), "off" if cap == 0 else str(cap), t["steps_last_frame"]],
 		"",
 		"Space: arm/disarm   W/S: throttle   A/D: yaw   Arrows: pitch/roll   Alt: full stick   X: cut throttle",
-		"Gamepad (Mode 2): left stick throttle/yaw, right stick pitch/roll, A arm, B reset",
-		"R: reset   C: camera   T: tick rate   F: fps cap   I: integrator   Esc: quit",
+		"F1: controller setup   G: controller on/off   R: reset   C: camera   T: tick rate   F: fps cap   I: integrator   Esc: quit",
 	]
 	if message_time > 0.0:
 		lines.append("")
@@ -254,6 +293,11 @@ func _build_world() -> void:
 	hud.add_theme_color_override("font_outline_color", Color.BLACK)
 	hud.add_theme_constant_override("outline_size", 4)
 	layer.add_child(hud)
+
+	setup_panel = InputSetupPanel.new()
+	setup_panel.setup(mapper)
+	setup_panel.hide()
+	layer.add_child(setup_panel)
 
 
 func _build_drone() -> void:
