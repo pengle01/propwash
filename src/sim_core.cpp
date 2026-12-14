@@ -30,6 +30,7 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("set_flight_mode", "mode"), &SimCore::set_flight_mode);
 	ClassDB::bind_method(D_METHOD("get_flight_mode"), &SimCore::get_flight_mode);
 	ClassDB::bind_method(D_METHOD("reset", "position"), &SimCore::reset);
+	ClassDB::bind_method(D_METHOD("halt"), &SimCore::halt);
 	ClassDB::bind_method(D_METHOD("set_sticks", "throttle", "roll", "pitch", "yaw"), &SimCore::set_sticks);
 	ClassDB::bind_method(D_METHOD("set_armed", "armed"), &SimCore::set_armed);
 	ClassDB::bind_method(D_METHOD("is_armed"), &SimCore::is_armed);
@@ -107,6 +108,17 @@ void SimCore::reset(const Vector3 &position) {
 	current_ = previous_;
 	loop_.reset();
 	steps_last_frame_ = 0;
+}
+
+void SimCore::halt() {
+	if (!craft_) {
+		return;
+	}
+	propwash::RigidBodyState &body = craft_->sim.mutable_state().body;
+	body.velocity = {};
+	body.angular_velocity = {};
+	current_ = body;
+	previous_ = body;
 }
 
 void SimCore::set_sticks(double throttle, double roll, double pitch, double yaw) {

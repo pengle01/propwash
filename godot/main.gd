@@ -1,9 +1,10 @@
 extends Node3D
 
-# Test scene: glue only. Reads the transmitter (or a gamepad, or the keyboard)
+# Main scene: glue only. Reads the transmitter (or a gamepad, or the keyboard)
 # as sticks, hands them and the frame time to the C++ sim, and moves a
-# placeholder drone to the interpolated pose. The flight controller and all
-# physics live in the SimCore extension.
+# placeholder drone to the interpolated pose. It also runs the game around the
+# flight: the map, the gate course and its timer, crashes, and the displays.
+# The flight controller and all physics live in the SimCore extension.
 
 const MODE_NAMES: Array[String] = ["Acro", "Angle", "Horizon"]
 # Mode-switch position (0 = its Acro end, 1 = middle, 2 = far end) -> flight mode.
@@ -16,6 +17,9 @@ const KEY_DEFLECTION := 0.45 # stick units; Alt held = full deflection
 const KEY_STICK_SPEED := 6.0 # stick units per second
 const THROTTLE_RATE := 0.5 # throttle change per second while a key is held
 const FPV_TILT_DEG := 25.0
+
+const SETTINGS_PATH := "user://settings.cfg"
+const TIMES_PATH := "user://times.cfg"
 
 const TICK_RATES: Array[float] = [250.0, 500.0, 1000.0, 2000.0]
 const FPS_CAPS: Array[int] = [0, 30, 60, 144]
@@ -41,11 +45,27 @@ var drone: Node3D
 var chase_camera: Camera3D
 var fpv_camera: Camera3D
 var hud: Label
+var osd: Osd
+var map_panel: MapPanel
+
+# Map and game mode.
+var time_trial := true
+var course_seed := 1
+var gate_count := 8
+var laps := 3
+var world := {} # from WorldBuilder.build
+var obstacles := Obstacles.new()
+var timer := RaceTimer.new()
+var crashed := false
+var last_position := START
 var camera_heading := Vector3(0.0, 0.0, -1.0)
 
 
 func _ready() -> void:
 	_build_world()
+	_connect_timer()
+	_load_map_settings()
+	_build_map()
 	if not _load_preset(PresetLibrary.last_used()) and not _load_preset(PresetLibrary.DEFAULT_PRESET):
 		push_error("Could not load a drone preset.")
 		return
@@ -65,9 +85,42 @@ func _process(delta: float) -> void:
 	sim.advance(delta)
 
 	drone.transform = sim.get_interpolated_transform()
+	_follow_flight(delta)
 	_update_camera(delta)
 	message_time = maxf(0.0, message_time - delta)
-	_update_hud(sticks)
+	var telemetry: Dictionary = sim.get_telemetry()
+	osd.show_flight(telemetry, MODE_NAMES[telemetry["mode"]], _hint(telemetry))
+	osd.show_race(timer if time_trial else null)
+	if hud.visible:
+		_update_hud(sticks, telemetry)
+
+
+# Game rules around the flight: gates passed and obstacles hit since last frame.
+func _follow_flight(delta: float) -> void:
+	var position := drone.position
+	if not crashed:
+		if time_trial:
+			timer.advance(last_position, position, delta)
+		if obstacles.hit_along(last_position, position, _drone_radius()):
+			_crash()
+	last_position = position
+
+
+func _drone_radius() -> float:
+	return 0.16 * drone_size # motors plus props, as a sphere
+
+
+func _crash() -> void:
+	crashed = true
+	sim.set_armed(false)
+	sim.halt()
+	osd.say("CRASHED\nR or arm switch off and on: restart", 3600.0, Osd.BAD)
+
+
+func _hint(telemetry: Dictionary) -> String:
+	if telemetry["armed"] or crashed:
+		return ""
+	return "Space or arm switch: arm    R: restart    F3: map    F2: tuning    F1: controller    H: help"
 
 
 # Returns [throttle 0..1, roll, pitch, yaw -1..1]; + = stick right / forward / right.
@@ -156,10 +209,10 @@ func _load_preset(path: String) -> bool:
 		return false
 	preset_path = path
 	PresetLibrary.remember(path)
-	throttle = 0.0
-	sim.reset(START)
+	_reset()
 	_build_drone()
 	tuning_panel.refresh(path)
+	_load_best_times()
 	return true
 
 
@@ -171,6 +224,8 @@ func _follow_arm_switch() -> void:
 	if on == arm_switch_was_on:
 		return
 	arm_switch_was_on = on
+	if on and (crashed or (time_trial and timer.state == RaceTimer.State.FINISHED)):
+		_reset() # after a crash or a finished run, arming again starts over
 	if mapper.switches["arm"]["toggle"]:
 		if on:
 			_toggle_arm()
@@ -200,9 +255,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			tuning_panel.open()
 		return
+	if key.keycode == KEY_F3:
+		if map_panel.visible:
+			map_panel.close()
+		else:
+			map_panel.open(time_trial, course_seed, gate_count, laps, _best_times_text())
+		return
 	if get_viewport().gui_get_focus_owner() != null:
-		return # typing in the tuning panel
+		return # typing in a panel
 	match key.keycode:
+		KEY_H:
+			hud.visible = not hud.visible
+		KEY_N:
+			course_seed = randi() % 100000
+			_save_map_settings()
+			_build_map()
+			_reset()
+			_say("New map, seed %d." % course_seed)
 		KEY_M:
 			_set_mode((sim.flight_mode + 1) % MODE_NAMES.size())
 		KEY_G:
@@ -231,6 +300,9 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 func _toggle_arm() -> void:
+	if crashed:
+		_say("Crashed. Press R to restart.")
+		return
 	if sim.is_armed():
 		sim.set_armed(false)
 	elif not sim.set_armed(true):
@@ -239,14 +311,132 @@ func _toggle_arm() -> void:
 		_say("Armed. Move the throttle up and back down once so the radio reports it.")
 
 
+# Back on the start pad, timer waiting.
 func _reset() -> void:
 	throttle = 0.0
+	crashed = false
 	sim.reset(START)
+	last_position = START
+	timer.restart()
+	_show_gate_progress()
+	if osd != null:
+		osd.say("", 0.0)
 
 
 func _say(text: String) -> void:
 	message = text
 	message_time = 2.5
+	if osd != null:
+		osd.say(text)
+
+
+# Builds the map for the current mode and seed, replacing the old one.
+func _build_map() -> void:
+	if world.has("root"):
+		world["root"].queue_free()
+	var course: Array[Dictionary] = []
+	if time_trial:
+		course = CourseGenerator.generate(course_seed, gate_count)
+	world = WorldBuilder.build(self, course_seed, course, obstacles)
+	timer.setup(course, laps)
+	timer.forget_bests()
+	_load_best_times()
+	_show_gate_progress()
+
+
+func _show_gate_progress() -> void:
+	if not world.has("gate_materials"):
+		return
+	var passed := 0
+	if timer.state == RaceTimer.State.RUNNING:
+		passed = timer.gates.size() if timer.next_gate == 0 else timer.next_gate
+	WorldBuilder.show_progress(world["gate_materials"], -1 if timer.state == RaceTimer.State.FINISHED else timer.next_gate, passed)
+
+
+func _connect_timer() -> void:
+	timer.gate_passed.connect(func(_index: int, split_s: float, delta_s: float) -> void:
+		if is_nan(delta_s):
+			osd.show_split(RaceTimer.format_time(split_s), Osd.PLAIN)
+		else:
+			osd.show_split("%+.3f" % delta_s, Osd.GOOD if delta_s <= 0.0 else Osd.BAD)
+		_show_gate_progress())
+	timer.lap_finished.connect(func(lap: int, lap_s: float, is_best: bool) -> void:
+		osd.show_split("Lap %d   %s%s" % [lap, RaceTimer.format_time(lap_s), "   BEST LAP" if is_best else ""],
+				Osd.GOOD if is_best else Osd.PLAIN, 3.0)
+		_save_best_times()
+		_show_gate_progress())
+	timer.race_finished.connect(func(total_s: float, is_best: bool) -> void:
+		osd.say("FINISHED   %s%s\nR or arm switch off and on: go again" % [
+				RaceTimer.format_time(total_s), "   NEW BEST" if is_best else ""], 3600.0, Osd.GOOD)
+		_save_best_times()
+		_show_gate_progress())
+
+
+# Best times are kept per course (seed, gates, laps) and per drone.
+func _times_section() -> String:
+	return "course_%d_%d_%d" % [course_seed, gate_count, laps]
+
+
+func _load_best_times() -> void:
+	timer.forget_bests()
+	if not time_trial or not sim.is_loaded():
+		return
+	var file := ConfigFile.new()
+	file.load(TIMES_PATH)
+	var drone_name: String = sim.get_telemetry()["name"]
+	timer.best_lap_s = float(file.get_value(_times_section(), drone_name + "/lap", INF))
+	timer.best_total_s = float(file.get_value(_times_section(), drone_name + "/run", INF))
+	var splits: Array[float] = []
+	splits.assign(file.get_value(_times_section(), drone_name + "/splits", []))
+	timer.best_splits = splits
+
+
+func _save_best_times() -> void:
+	var file := ConfigFile.new()
+	file.load(TIMES_PATH) # keep other courses; a missing file is fine
+	var drone_name: String = sim.get_telemetry()["name"]
+	file.set_value(_times_section(), drone_name + "/lap", timer.best_lap_s)
+	file.set_value(_times_section(), drone_name + "/run", timer.best_total_s)
+	file.set_value(_times_section(), drone_name + "/splits", timer.best_splits)
+	file.save(TIMES_PATH)
+
+
+func _best_times_text() -> String:
+	if not time_trial:
+		return ""
+	return "This course, this drone:   best lap %s   best run %s" % [
+		RaceTimer.format_time(timer.best_lap_s), RaceTimer.format_time(timer.best_total_s)]
+
+
+func _load_map_settings() -> void:
+	var file := ConfigFile.new()
+	file.load(SETTINGS_PATH)
+	time_trial = bool(file.get_value("map", "time_trial", true))
+	course_seed = int(file.get_value("map", "seed", 1))
+	gate_count = clampi(int(file.get_value("map", "gates", 8)), 3, 40)
+	laps = clampi(int(file.get_value("map", "laps", 3)), 1, 20)
+
+
+func _save_map_settings() -> void:
+	var file := ConfigFile.new()
+	file.load(SETTINGS_PATH)
+	file.set_value("map", "time_trial", time_trial)
+	file.set_value("map", "seed", course_seed)
+	file.set_value("map", "gates", gate_count)
+	file.set_value("map", "laps", laps)
+	file.save(SETTINGS_PATH)
+
+
+func _on_map_chosen(new_time_trial: bool, new_seed: int, new_gates: int, new_laps: int) -> void:
+	time_trial = new_time_trial
+	course_seed = new_seed
+	gate_count = clampi(new_gates, 3, 40)
+	laps = clampi(new_laps, 1, 20)
+	_save_map_settings()
+	sim.set_armed(false)
+	_build_map()
+	_reset()
+	map_panel.close()
 
 
 func _axis(positive: Key, negative: Key) -> float:
@@ -261,14 +451,13 @@ func _update_camera(delta: float) -> void:
 		camera_heading = camera_heading.lerp(forward.normalized(), minf(1.0, 4.0 * delta)).normalized()
 	# A small craft is followed from closer, so it stays visible.
 	var reach := clampf(drone_size, 0.3, 1.0)
-	var target := drone.global_position - camera_heading * 2.2 * reach + Vector3(0.0, 0.8 * reach, 0.0)
-	chase_camera.global_position = chase_camera.global_position.lerp(target, minf(1.0, 8.0 * delta))
+	var target := drone.global_position - camera_heading * 1.5 * reach + Vector3(0.0, 0.5 * reach, 0.0)
+	chase_camera.global_position = chase_camera.global_position.lerp(target, minf(1.0, 12.0 * delta))
 	if chase_camera.global_position.distance_to(drone.global_position) > 0.05:
 		chase_camera.look_at(drone.global_position, Vector3.UP)
 
 
-func _update_hud(sticks: Array[float]) -> void:
-	var t: Dictionary = sim.get_telemetry()
+func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 	var rpm: PackedFloat64Array = t["rpm"]
 	var setpoint: PackedFloat64Array = t["setpoint_deg_s"]
 	var gyro: PackedFloat64Array = t["gyro_deg_s"]
@@ -291,12 +480,11 @@ func _update_hud(sticks: Array[float]) -> void:
 			roundi(Engine.get_frames_per_second()), "off" if cap == 0 else str(cap), t["steps_last_frame"]],
 		"",
 		"Space: arm/disarm   W/S: throttle   A/D: yaw   Arrows: pitch/roll   Alt: full stick   X: cut throttle",
-		"M: flight mode   F2: tuning and presets   F1: controller setup   G: controller on/off",
-		"R: reset   C: camera   T: tick rate   F: fps cap   I: integrator   Esc: quit",
+		"M: flight mode   F3: map and game mode   F2: tuning and presets   F1: controller setup",
+		"R: restart   N: new random map   C: camera   G: controller on/off   H: hide this",
+		"T: tick rate   F: fps cap   I: integrator   Esc: quit",
+		"map seed %d%s" % [course_seed, "   %d gates, %d laps" % [gate_count, laps] if time_trial else "   free fly"],
 	]
-	if message_time > 0.0:
-		lines.append("")
-		lines.append(message)
 	hud.text = "\n".join(lines)
 
 
@@ -317,27 +505,6 @@ func _build_world() -> void:
 	world_environment.environment = environment
 	add_child(world_environment)
 
-	var ground := MeshInstance3D.new()
-	var plane := PlaneMesh.new()
-	plane.size = Vector2(600.0, 600.0)
-	ground.mesh = plane
-	ground.material_override = _material(Color(0.33, 0.42, 0.3))
-	add_child(ground)
-
-	# Pillars on a grid, so speed and drift are visible against something.
-	var pillar_mesh := BoxMesh.new()
-	pillar_mesh.size = Vector3(0.6, 4.0, 0.6)
-	var pillar_material := _material(Color(0.75, 0.72, 0.65))
-	for ix in range(-6, 7):
-		for iz in range(-6, 7):
-			if ix == 0 and iz == 0:
-				continue
-			var pillar := MeshInstance3D.new()
-			pillar.mesh = pillar_mesh
-			pillar.material_override = pillar_material
-			pillar.position = Vector3(ix * 12.0, 2.0, iz * 12.0)
-			add_child(pillar)
-
 	chase_camera = Camera3D.new()
 	chase_camera.position = START + Vector3(0.0, 0.8, 2.2)
 	chase_camera.fov = 80.0
@@ -347,11 +514,21 @@ func _build_world() -> void:
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
+	osd = Osd.new()
+	layer.add_child(osd)
+
+	# Debug and help text, toggled with H.
 	hud = Label.new()
-	hud.position = Vector2(12.0, 8.0)
+	hud.position = Vector2(12.0, 150.0)
 	hud.add_theme_color_override("font_outline_color", Color.BLACK)
 	hud.add_theme_constant_override("outline_size", 4)
+	hud.hide()
 	layer.add_child(hud)
+
+	map_panel = MapPanel.new()
+	map_panel.hide()
+	map_panel.apply_requested.connect(_on_map_chosen)
+	layer.add_child(map_panel)
 
 	setup_panel = InputSetupPanel.new()
 	setup_panel.setup(mapper)

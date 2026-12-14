@@ -48,6 +48,9 @@ scons experiment
 godot --headless --path godot --import
 godot --headless --path godot -s res://tests/test_input.gd
 
+# Course, lap-timer and crash-detection tests (GDScript, headless)
+godot --headless --path godot -s res://tests/test_course.gd
+
 # Run: open the Godot project in the editor, or
 godot --path godot/
 ```
@@ -68,9 +71,11 @@ per-platform library names).
   `preset_library.gd` lists them plus saved profiles in `user://presets`.
 - `godot/input/` — `StickMapper` (raw controller axes/buttons → calibrated channels, saved
   per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
-- `godot/ui/` — controller setup panel (F1) and live tuning panel (F2).
+- `godot/world/` — game logic around the flight, no physics: `CourseGenerator` (seeded
+  gates), `RaceTimer`, `Obstacles` (crash test), `WorldBuilder` (map nodes).
+- `godot/ui/` — controller setup (F1), live tuning (F2), map and game mode (F3), OSD.
   `godot/tests/` — GDScript tests.
-- `godot/main.gd` — test scene glue: controller/keyboard sticks, placeholder drone, HUD.
+- `godot/main.gd` — main scene glue: sticks, placeholder drone, map, timer, crashes, HUD.
 
 Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands and
 controller axes: roll + = right, pitch + = nose up, yaw + = nose right. Stick input
@@ -171,5 +176,13 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   presets' `aerodynamics` block; top speed comes out near 180 km/h (5-inch) and 55 km/h
   (whoop). Tuning panel has an Aero tab with the prop-wash and ground-effect sliders. The
   ground is still a flat plane; steady wind exists in the core but has no UI.
-- Next: **M6 — maps and modes (procedural environment, gate course, time trial)**.
+- **M6 — maps and modes:** implemented and verified on Linux by GDScript tests and a
+  scripted autopilot that flew a full two-lap timed run in the real scene; **not yet flown
+  by hand**, Windows untested. Seeded gate course (`CourseGenerator`), lap/split/best
+  timing (`RaceTimer`, bests in `user://times.cfg` per course and drone), procedural map
+  (`WorldBuilder`), free fly or time trial (map panel, F3), OSD. Touching a gate frame,
+  tree or building is a **game-rule crash** (disarm + stop, restart with R or by cycling
+  the arm switch) checked in GDScript (`Obstacles`); the flight model still only knows the
+  flat ground, so there is no bounce or collision response.
+- Next: **M7 — latency hygiene (v-sync / fps cap settings, late input sampling, overlay)**.
 - License: MIT.

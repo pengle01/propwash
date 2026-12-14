@@ -79,6 +79,13 @@ radio's mode switch (Acro at one end, Horizon in the middle, Angle at the other 
 the drone's physical parameters while flying, switch between the 5-inch and tinywhoop
 presets, and save your own profiles.
 
+**Maps and time trials:** press **F3** to choose free fly or a time trial and to set the
+map seed, the number of gates and the number of laps. The same seed always builds the same
+course, so times can be compared. Fly through the orange gate next; the clock starts at the
+start gate and shows splits against your best lap. Touching a gate frame, tree or building
+is a crash: press **R**, or switch arm off and on, to restart. **N** builds a new random map
+and **H** shows the key list and debug figures.
+
 **Aerodynamics:** drag, ground effect and prop wash are modelled. Prop wash is the wobble
 you get when throttling up while sinking through your own wake; its strength is a slider on
 the **Aero** tab of the tuning panel (0 switches it off).

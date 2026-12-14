@@ -50,6 +50,9 @@ public:
 	// Put the craft at rest at `position`, disarmed, with a full battery.
 	void reset(const Vector3 &position);
 
+	// Stops the craft where it is (after a crash): no linear or angular velocity.
+	void halt();
+
 	// Stick positions, as a transmitter sends them: throttle 0..1; roll, pitch
 	// and yaw -1..1 (+ = stick right / forward / right).
 	void set_sticks(double throttle, double roll, double pitch, double yaw);
