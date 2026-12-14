@@ -48,8 +48,9 @@ scons experiment
 godot --headless --path godot --import
 godot --headless --path godot -s res://tests/test_input.gd
 
-# Course, lap-timer and crash-detection tests (GDScript, headless)
+# Course/lap-timer/crash tests and latency-estimate tests (GDScript, headless)
 godot --headless --path godot -s res://tests/test_course.gd
+godot --headless --path godot -s res://tests/test_latency.gd
 
 # Run: open the Godot project in the editor, or
 godot --path godot/
@@ -74,8 +75,9 @@ per-platform library names).
 - `godot/world/` — game logic around the flight, no physics: `CourseGenerator` (seeded
   gates), `RaceTimer`, `Obstacles` (crash test), `WorldBuilder` (sky, lighting, map nodes, quality levels;
   shaders in `world/shaders/`). All visuals are generated in code — no art assets.
-- `godot/ui/` — controller setup (F1), live tuning (F2), map and game mode (F3), OSD.
-  `godot/tests/` — GDScript tests.
+- `godot/ui/` — controller setup (F1), live tuning (F2), map and game mode (F3), display
+  and latency (F5), OSD, timing overlay (L, `LatencyMeter`). `godot/tests/` — GDScript tests.
+- `godot/display_settings.gd` — v-sync, fps cap, fullscreen, tick rate (`user://settings.cfg`).
 - `godot/drone_model.gd` — generated drone model (from the preset's rotors; looks only).
 - `godot/main.gd` — main scene glue: sticks, drone model, map, timer, crashes, HUD.
 
@@ -145,17 +147,12 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
 
 ## Status
 
-- **M0 — scaffold:** done on Linux; Windows build still pending a Windows machine.
-- **M1 — rigid body + motors + battery + mixer:** implemented and verified on Linux
-  (38 core tests pass; scene flies with direct motor input). Windows not yet verified.
-  The 5-inch preset's motor constants are fitted to a vendor thrust-stand point; its
-  inertia, rotor inertia, current limit and battery values are estimates (see the preset).
-- **M2 — flight controller (Acro):** implemented and verified on Linux (65 core tests
-  pass; flies on stock Betaflight 4.5 gains with keyboard or gamepad). Windows not yet
-  verified. Tick-rate experiment done: default is now 1 kHz. Not modelled yet: feedforward
-  jitter reduction and duplicate-frame handling, dynamic notch / RPM filters, dynamic idle,
-  throttle curve. Known gap: the loop tolerates ~12× stock P/D before oscillating, far more
-  than a real quad, because sensor/ESC delays and noise are not modelled.
+- **M0–M2 — scaffold, rigid body/motors/battery/mixer, Acro flight controller:** done and
+  verified on Linux. The 5-inch motor constants are fitted to a vendor thrust-stand point;
+  inertia, rotor inertia, current limit and battery values are estimates. Tick-rate
+  experiment done (default 1 kHz). Not modelled: feedforward jitter reduction, dynamic
+  notch / RPM filters, dynamic idle, throttle curve. Known gap: the loop tolerates ~12×
+  stock P/D before oscillating, because sensor/ESC delays and noise are not modelled.
 - **M3 — input:** controller mapping, wizard, calibration, deadband and per-device
   persistence. Verified on Linux, including a flight by the owner with a real RadioMaster
   Pocket. Windows untested. Godot quirks on Linux: the Pocket is treated as a gamepad, so
@@ -190,5 +187,12 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   grass, trees, windowed buildings, striped gates, drone models with spinning props.
   Three quality levels (F4, saved); measured on this laptop's integrated graphics at 1080p:
   about 170 / 125 / 65 fps (was about 215 before). Windows untested.
-- Next: **M7 — latency hygiene (v-sync / fps cap settings, late input sampling, overlay)**.
+- **M7 — latency hygiene:** implemented and verified on Linux by tests and a scripted
+  run; Windows untested. Defaults: v-sync off, 240 fps cap, two swapchain images
+  (`project.godot`). `main.gd` runs first in the frame and reads the sticks immediately
+  before stepping the sim. The overlay's stick-to-screen figure is an **estimate**: frame,
+  sim and render times are measured; v-sync wait and display scan-out are modelled; radio,
+  USB polling and monitor response are not included. No hardware latency measurement yet.
+- **Windows has never been built or tested** (applies to every milestone above).
+- Next: **M8 — polish (audio, menus, CC0 assets, credits, packaged builds)**.
 - License: MIT.

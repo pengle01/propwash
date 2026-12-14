@@ -7,6 +7,7 @@ extends PanelContainer
 # Profiles are saved to user://presets and can be picked from the list.
 
 signal preset_selected(path: String) # the pilot chose another preset
+signal tick_rate_chosen(hz: int) # the pilot chose another physics rate
 signal closed
 
 const AXES: Array[String] = ["Roll", "Pitch", "Yaw"]
@@ -343,7 +344,7 @@ func _build_sim_tab(grid: GridContainer) -> void:
 	_tick_rate.focus_mode = Control.FOCUS_NONE
 	for hz in TICK_RATES:
 		_tick_rate.add_item("%d Hz" % hz)
-	_tick_rate.item_selected.connect(func(index: int) -> void: sim.tick_rate_hz = TICK_RATES[index])
+	_tick_rate.item_selected.connect(func(index: int) -> void: tick_rate_chosen.emit(TICK_RATES[index]))
 	grid.add_child(_tick_rate)
 	_fill(grid, 2)
 	grid.add_child(_label("Integrator"))

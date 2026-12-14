@@ -21,9 +21,6 @@ const FPV_TILT_DEG := 25.0
 const SETTINGS_PATH := "user://settings.cfg"
 const TIMES_PATH := "user://times.cfg"
 
-const TICK_RATES: Array[float] = [250.0, 500.0, 1000.0, 2000.0]
-const FPS_CAPS: Array[int] = [0, 30, 60, 144]
-
 @onready var sim: SimCore = $SimCore
 
 var throttle := 0.0
@@ -38,7 +35,9 @@ var tuning_panel: TuningPanel
 var preset_path := ""
 var mode_switch_position := -1
 var drone_size := 1.0 # 1 = a 5-inch
-var fps_cap_index := 0
+var display := DisplaySettings.new()
+var display_panel: DisplayPanel
+var latency: LatencyOverlay
 var message := ""
 var message_time := 0.0
 var drone: DroneModel
@@ -64,6 +63,11 @@ var camera_heading := Vector3(0.0, 0.0, -1.0)
 
 
 func _ready() -> void:
+	# Latency: this node reads the sticks, so it runs before every other node
+	# in the frame, and input events are delivered as they arrive, not merged.
+	process_priority = -100
+	Input.use_accumulated_input = false
+	display.load_from(SETTINGS_PATH)
 	_build_world()
 	_connect_timer()
 	_load_map_settings()
@@ -73,6 +77,7 @@ func _ready() -> void:
 		return
 	Input.joy_connection_changed.connect(func(_device: int, _connected: bool) -> void: _pick_controller())
 	_pick_controller()
+	_apply_display(false)
 
 
 func _process(delta: float) -> void:
@@ -80,6 +85,9 @@ func _process(delta: float) -> void:
 		return
 
 	# 1. Sample input, 2. step the controller and physics, 3. draw the interpolated pose.
+	# The sticks are read here, straight after the engine has collected this
+	# frame's controller events, and nothing is done between reading and stepping.
+	var sampled_usec := Time.get_ticks_usec()
 	var sticks := _read_sticks(delta)
 	sim.set_sticks(sticks[0], sticks[1], sticks[2], sticks[3])
 	_follow_arm_switch() # after the sticks, so the throttle check sees this frame's value
@@ -96,6 +104,7 @@ func _process(delta: float) -> void:
 	osd.show_race(timer if time_trial else null)
 	if hud.visible:
 		_update_hud(sticks, telemetry)
+	latency.update(delta, (Time.get_ticks_usec() - sampled_usec) / 1000.0, telemetry["steps_last_frame"], telemetry["tick_rate_hz"], display)
 
 
 # Game rules around the flight: gates passed and obstacles hit since last frame.
@@ -264,9 +273,21 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			map_panel.open(time_trial, course_seed, gate_count, laps, _best_times_text())
 		return
+	if key.keycode == KEY_F5:
+		if display_panel.visible:
+			display_panel.close()
+		else:
+			display_panel.open(graphics_quality)
+		return
 	if get_viewport().gui_get_focus_owner() != null:
 		return # typing in a panel
 	match key.keycode:
+		KEY_L:
+			display.show_overlay = not display.show_overlay
+			_apply_display()
+		KEY_F11:
+			display.fullscreen = not display.fullscreen
+			_apply_display()
 		KEY_F4:
 			_apply_graphics((graphics_quality + 1) % 3)
 			_say("Graphics: %s." % WorldBuilder.QUALITY_NAMES[graphics_quality])
@@ -294,11 +315,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				chase_camera.make_current()
 		KEY_T:
-			var i := TICK_RATES.find(sim.tick_rate_hz)
-			sim.tick_rate_hz = TICK_RATES[(i + 1) % TICK_RATES.size()]
+			var rates := DisplaySettings.TICK_RATES
+			display.tick_rate_hz = rates[(rates.find(display.tick_rate_hz) + 1) % rates.size()]
+			_apply_display()
+			_say("Physics rate: %d Hz." % display.tick_rate_hz)
 		KEY_F:
-			fps_cap_index = (fps_cap_index + 1) % FPS_CAPS.size()
-			Engine.max_fps = FPS_CAPS[fps_cap_index]
+			var caps := DisplaySettings.FPS_CAPS
+			display.fps_cap = caps[(caps.find(display.fps_cap) + 1) % caps.size()]
+			_apply_display()
+			_say("Frame-rate cap: %s." % ("off" if display.fps_cap == 0 else "%d fps" % display.fps_cap))
+		KEY_V:
+			display.vsync = (display.vsync + 1) % DisplaySettings.VSYNC_NAMES.size()
+			_apply_display()
+			_say("V-sync: %s." % DisplaySettings.VSYNC_NAMES[display.vsync])
 		KEY_I:
 			sim.integrator = 1 - sim.integrator
 		KEY_ESCAPE:
@@ -349,6 +378,14 @@ func _build_map() -> void:
 	_load_best_times()
 	_show_gate_progress()
 	WorldBuilder.apply_quality(lighting, get_viewport(), graphics_quality)
+
+
+# Applies the display and timing settings and, unless told not to, saves them.
+func _apply_display(save := true) -> void:
+	display.apply(sim)
+	latency.visible = display.show_overlay
+	if save:
+		display.save_to(SETTINGS_PATH)
 
 
 # 0 low, 1 medium, 2 high; remembered between sessions.
@@ -479,7 +516,7 @@ func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 	var rpm: PackedFloat64Array = t["rpm"]
 	var setpoint: PackedFloat64Array = t["setpoint_deg_s"]
 	var gyro: PackedFloat64Array = t["gyro_deg_s"]
-	var cap := FPS_CAPS[fps_cap_index]
+	var cap := display.fps_cap
 	var lines: Array[String] = [
 		"%s   %s   %s" % [t["name"], MODE_NAMES[t["mode"]].to_upper(), "ARMED" if t["armed"] else "disarmed (Space to arm)"],
 		"sticks   throttle %3d%%   roll %+.2f   pitch %+.2f   yaw %+.2f%s" % [
@@ -500,7 +537,8 @@ func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 		"Space: arm/disarm   W/S: throttle   A/D: yaw   Arrows: pitch/roll   Alt: full stick   X: cut throttle",
 		"M: flight mode   F3: map and game mode   F2: tuning and presets   F1: controller setup",
 		"R: restart   N: new random map   C: camera   G: controller on/off   H: hide this",
-		"T: tick rate   F: fps cap   F4: graphics quality (%s)   I: integrator   Esc: quit" % WorldBuilder.QUALITY_NAMES[graphics_quality],
+		"F5: display and latency   L: timing overlay   T: physics rate   F: fps cap   V: v-sync   F11: fullscreen",
+		"F4: graphics quality (%s)   I: integrator   Esc: quit" % WorldBuilder.QUALITY_NAMES[graphics_quality],
 		"map seed %d%s" % [course_seed, "   %d gates, %d laps" % [gate_count, laps] if time_trial else "   free fly"],
 	]
 	hud.text = "\n".join(lines)
@@ -530,6 +568,17 @@ func _build_world() -> void:
 	hud.hide()
 	layer.add_child(hud)
 
+	latency = LatencyOverlay.new()
+	latency.hide()
+	layer.add_child(latency)
+
+	display_panel = DisplayPanel.new()
+	display_panel.setup(display)
+	display_panel.hide()
+	display_panel.changed.connect(_apply_display)
+	display_panel.quality_chosen.connect(_apply_graphics)
+	layer.add_child(display_panel)
+
 	map_panel = MapPanel.new()
 	map_panel.hide()
 	map_panel.apply_requested.connect(_on_map_chosen)
@@ -544,6 +593,9 @@ func _build_world() -> void:
 	tuning_panel.setup(sim)
 	tuning_panel.hide()
 	tuning_panel.preset_selected.connect(func(path: String) -> void: _load_preset(path))
+	tuning_panel.tick_rate_chosen.connect(func(hz: int) -> void:
+		display.tick_rate_hz = hz
+		_apply_display())
 	layer.add_child(tuning_panel)
 
 

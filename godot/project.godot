@@ -11,6 +11,14 @@ config/description="Open-source FPV quadcopter simulator."
 run/main_scene="res://main.tscn"
 config/features=PackedStringArray("4.5")
 
+[display]
+
+; Latency: start without v-sync; the saved display settings are applied on top.
+window/vsync/vsync_mode=0
+
 [rendering]
 
 renderer/rendering_method="forward_plus"
+; Latency: two swapchain images instead of three, so that with v-sync on a
+; finished frame never waits behind another queued one.
+rendering_device/vsync/swapchain_image_count=2

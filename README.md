@@ -90,6 +90,15 @@ and **H** shows the key list and debug figures.
 the one to use on a slow computer; high adds bloom, soft contact shading and smoother
 edges. The choice is remembered.
 
+**Display and latency:** **F5** opens the display settings: windowed or fullscreen, v-sync,
+frame-rate cap, physics rate and graphics quality. They apply at once and are remembered.
+**L** shows a timing overlay with the physics rate, the frame rate and an estimate of the
+delay from stick to screen, split into its parts, so you can see what a setting costs. The
+figure is an estimate for comparing settings: the radio, USB and the monitor's own response
+are not in it. For the least delay use v-sync off, no cap or a high one, fullscreen, and the
+lowest graphics quality that still looks fine. Shortcuts: **V** v-sync, **F** frame-rate
+cap, **T** physics rate, **F11** fullscreen.
+
 **Aerodynamics:** drag, ground effect and prop wash are modelled. Prop wash is the wobble
 you get when throttling up while sinking through your own wake; its strength is a slider on
 the **Aero** tab of the tuning panel (0 switches it off).
