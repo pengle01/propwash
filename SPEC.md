@@ -72,10 +72,10 @@ get the **architecture** right so fidelity becomes a tuning problem, not a rewri
 - **Decouple physics from rendering.** Run a **fixed-step** physics/FC loop with an
   accumulator; render frames interpolate between the last two physics states for smooth
   visuals independent of frame rate.
-- **Parameterizable tick rate.** Expose the physics/FC step as a setting (e.g. start at
-  500 Hz — provisional, settled by the M2 tick-rate experiment; allow 250–2000 Hz). The
-  flight controller loop rate may be the physics rate or an integer multiple — make this
-  explicit and configurable.
+- **Parameterizable tick rate.** Expose the physics/FC step as a setting (default 1 kHz,
+  chosen by the M2 tick-rate experiment — see `docs/tick-rate-experiment.md`; allow
+  250–2000 Hz). The flight controller loop rate may be the physics rate or an integer
+  multiple — make this explicit and configurable.
 - **Latency-conscious present path** (see §8): late input sampling, minimal buffering,
   configurable v-sync and fps cap.
 - Sim core exposes a clean state struct (position, orientation quaternion, linear & angular
@@ -221,7 +221,7 @@ Ends with a **tick-rate experiment**: Betaflight's default gyro lowpass cutoffs
 step inputs with the FC at 500 Hz, 1 kHz, 2 kHz and 4 kHz (physics at the FC rate or an
 integer divisor) and compare step responses. Acceptance: controllable acro flight that
 feels rate-based; a recorded decision, with the step-response plots, on the default
-physics/FC rate (§4's 500 Hz default is provisional until then).
+physics/FC rate (recorded in `docs/tick-rate-experiment.md`: 1 kHz).
 
 **M3 — Input (RadioMaster Pocket).** Read TX as USB joystick, channel-mapping UI, endpoint
 calibration + deadband, persisted. Acceptance: fly with the Pocket; mapping survives restart.

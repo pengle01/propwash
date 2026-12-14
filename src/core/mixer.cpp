@@ -27,7 +27,7 @@ MixerTable build_mixer(const std::array<RotorMount, kRotorCount> &rotors) {
 	return t;
 }
 
-std::array<double, kRotorCount> mix(const MixerTable &table, double throttle, double roll, double pitch, double yaw, bool airmode) {
+std::array<double, kRotorCount> mix(const MixerTable &table, double throttle, double roll, double pitch, double yaw, bool airmode, double *mix_range) {
 	std::array<double, kRotorCount> m{};
 	double lo = 0.0;
 	double hi = 0.0;
@@ -38,18 +38,22 @@ std::array<double, kRotorCount> mix(const MixerTable &table, double throttle, do
 	}
 
 	const double range = hi - lo;
-	if (range > 1.0) {
-		for (double &v : m) {
-			v /= range;
-		}
-		lo /= range;
-		hi /= range;
+	if (mix_range) {
+		*mix_range = range;
 	}
 
 	throttle = std::clamp(throttle, 0.0, 1.0);
-	if (airmode) {
-		throttle = std::clamp(throttle, -lo, 1.0 - hi);
+	double scale = 1.0;
+	if (!airmode && throttle < 0.5) {
+		scale = 0.5 + throttle;
 	}
+	if (range > 1.0) {
+		scale /= range;
+	}
+	for (double &v : m) {
+		v *= scale;
+	}
+	throttle = std::clamp(throttle, -lo * scale, 1.0 - hi * scale);
 	for (double &v : m) {
 		v = std::clamp(v + throttle, 0.0, 1.0);
 	}

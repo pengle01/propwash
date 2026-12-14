@@ -1,16 +1,20 @@
 extends Node3D
 
-# M1 test scene: glue only. Samples the keyboard, hands the frame time to the
-# C++ sim, and moves a placeholder drone to the interpolated pose. All flight
-# physics lives in the SimCore extension.
+# Test scene: glue only. Samples keyboard and gamepad as transmitter sticks,
+# hands them and the frame time to the C++ sim, and moves a placeholder drone
+# to the interpolated pose. The flight controller and all physics live in the
+# SimCore extension.
 
 const PRESET := "res://presets/five_inch.json"
 const START := Vector3(0.0, 0.03, 0.0)
 
-# Direct motor-mix demands (there is no flight controller until M2).
-const THROTTLE_RATE := 0.4 # throttle change per second while a key is held
-const AXIS_DEMAND := 0.02 # roll/pitch command, in motor-command units
-const YAW_DEMAND := 0.05
+# Keyboard "sticks": keys are on/off, so they push a virtual stick that moves
+# at a limited speed towards a partial deflection.
+const KEY_DEFLECTION := 0.45 # stick units; Alt held = full deflection
+const KEY_STICK_SPEED := 6.0 # stick units per second
+const THROTTLE_RATE := 0.5 # throttle change per second while a key is held
+const PAD_DEADZONE := 0.06
+const FPV_TILT_DEG := 25.0
 
 const TICK_RATES: Array[float] = [250.0, 500.0, 1000.0, 2000.0]
 const FPS_CAPS: Array[int] = [0, 30, 60, 144]
@@ -18,9 +22,16 @@ const FPS_CAPS: Array[int] = [0, 30, 60, 144]
 @onready var sim: SimCore = $SimCore
 
 var throttle := 0.0
+var key_roll := 0.0
+var key_pitch := 0.0
+var key_yaw := 0.0
+var pad_active := false
 var fps_cap_index := 0
+var message := ""
+var message_time := 0.0
 var drone: Node3D
-var camera: Camera3D
+var chase_camera: Camera3D
+var fpv_camera: Camera3D
 var hud: Label
 var camera_heading := Vector3(0.0, 0.0, -1.0)
 
@@ -38,35 +49,76 @@ func _process(delta: float) -> void:
 	if not sim.is_loaded():
 		return
 
-	# 1. Sample input, 2. step the physics, 3. draw the interpolated pose.
-	if Input.is_key_pressed(KEY_SHIFT) or Input.is_key_pressed(KEY_UP):
-		throttle += THROTTLE_RATE * delta
-	if Input.is_key_pressed(KEY_CTRL) or Input.is_key_pressed(KEY_DOWN):
-		throttle -= THROTTLE_RATE * delta
-	if Input.is_key_pressed(KEY_X):
-		throttle = 0.0
-	throttle = clampf(throttle, 0.0, 1.0)
-
-	var roll := _axis(KEY_D, KEY_A) * AXIS_DEMAND # D = roll right
-	var pitch := _axis(KEY_S, KEY_W) * AXIS_DEMAND # S = nose up, W = nose down
-	var yaw := _axis(KEY_E, KEY_Q) * YAW_DEMAND # E = nose right
-	sim.set_inputs(throttle, roll, pitch, yaw)
-
+	# 1. Sample input, 2. step the controller and physics, 3. draw the interpolated pose.
+	var sticks := _read_sticks(delta)
+	sim.set_sticks(sticks[0], sticks[1], sticks[2], sticks[3])
 	sim.advance(delta)
 
 	drone.transform = sim.get_interpolated_transform()
 	_update_camera(delta)
-	_update_hud()
+	message_time = maxf(0.0, message_time - delta)
+	_update_hud(sticks)
 
 
-func _unhandled_key_input(event: InputEvent) -> void:
+# Returns [throttle 0..1, roll, pitch, yaw -1..1]; + = stick right / forward / right.
+func _read_sticks(delta: float) -> Array[float]:
+	var full := Input.is_key_pressed(KEY_ALT)
+	var reach := 1.0 if full else KEY_DEFLECTION
+	var step := KEY_STICK_SPEED * delta
+	key_roll = move_toward(key_roll, _axis(KEY_RIGHT, KEY_LEFT) * reach, step)
+	key_pitch = move_toward(key_pitch, _axis(KEY_UP, KEY_DOWN) * reach, step)
+	key_yaw = move_toward(key_yaw, _axis(KEY_D, KEY_A) * reach, step)
+	throttle = clampf(throttle + _axis(KEY_W, KEY_S) * THROTTLE_RATE * delta, 0.0, 1.0)
+	if Input.is_key_pressed(KEY_X):
+		throttle = 0.0
+
+	var roll := key_roll
+	var pitch := key_pitch
+	var yaw := key_yaw
+	var out_throttle := throttle
+
+	# Gamepad, Mode 2: left stick throttle/yaw, right stick pitch/roll. It takes
+	# over the throttle once a stick has been moved.
+	if not Input.get_connected_joypads().is_empty():
+		var pad := Input.get_connected_joypads()[0]
+		var lx := _pad_axis(pad, JOY_AXIS_LEFT_X)
+		var ly := _pad_axis(pad, JOY_AXIS_LEFT_Y)
+		var rx := _pad_axis(pad, JOY_AXIS_RIGHT_X)
+		var ry := _pad_axis(pad, JOY_AXIS_RIGHT_Y)
+		if absf(lx) + absf(ly) + absf(rx) + absf(ry) > 0.3:
+			pad_active = true
+		if pad_active:
+			out_throttle = clampf(0.5 - 0.5 * ly, 0.0, 1.0) # spring-centred stick: centre = 50%
+			roll = clampf(roll + rx, -1.0, 1.0)
+			pitch = clampf(pitch - ry, -1.0, 1.0) # stick up = forward
+			yaw = clampf(yaw + lx, -1.0, 1.0)
+
+	return [out_throttle, roll, pitch, yaw]
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	var button := event as InputEventJoypadButton
+	if button != null and button.pressed:
+		match button.button_index:
+			JOY_BUTTON_A:
+				_toggle_arm()
+			JOY_BUTTON_B:
+				_reset()
+		return
+
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
 	match key.keycode:
+		KEY_SPACE:
+			_toggle_arm()
 		KEY_R:
-			throttle = 0.0
-			sim.reset(START)
+			_reset()
+		KEY_C:
+			if chase_camera.current:
+				fpv_camera.make_current()
+			else:
+				chase_camera.make_current()
 		KEY_T:
 			var i := TICK_RATES.find(sim.tick_rate_hz)
 			sim.tick_rate_hz = TICK_RATES[(i + 1) % TICK_RATES.size()]
@@ -79,8 +131,33 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			get_tree().quit()
 
 
+func _toggle_arm() -> void:
+	if sim.is_armed():
+		sim.set_armed(false)
+	elif not sim.set_armed(true):
+		_say("Lower the throttle to arm.")
+
+
+func _reset() -> void:
+	throttle = 0.0
+	pad_active = false
+	sim.reset(START)
+
+
+func _say(text: String) -> void:
+	message = text
+	message_time = 2.5
+
+
 func _axis(positive: Key, negative: Key) -> float:
 	return float(Input.is_key_pressed(positive)) - float(Input.is_key_pressed(negative))
+
+
+func _pad_axis(pad: int, axis: JoyAxis) -> float:
+	var value := Input.get_joy_axis(pad, axis)
+	if absf(value) < PAD_DEADZONE:
+		return 0.0
+	return signf(value) * (absf(value) - PAD_DEADZONE) / (1.0 - PAD_DEADZONE)
 
 
 func _update_camera(delta: float) -> void:
@@ -90,18 +167,24 @@ func _update_camera(delta: float) -> void:
 	if forward.length() > 0.2:
 		camera_heading = camera_heading.lerp(forward.normalized(), minf(1.0, 4.0 * delta)).normalized()
 	var target := drone.global_position - camera_heading * 2.2 + Vector3(0.0, 0.8, 0.0)
-	camera.global_position = camera.global_position.lerp(target, minf(1.0, 8.0 * delta))
-	camera.look_at(drone.global_position, Vector3.UP)
+	chase_camera.global_position = chase_camera.global_position.lerp(target, minf(1.0, 8.0 * delta))
+	if chase_camera.global_position.distance_to(drone.global_position) > 0.05:
+		chase_camera.look_at(drone.global_position, Vector3.UP)
 
 
-func _update_hud() -> void:
+func _update_hud(sticks: Array[float]) -> void:
 	var t: Dictionary = sim.get_telemetry()
 	var rpm: PackedFloat64Array = t["rpm"]
+	var setpoint: PackedFloat64Array = t["setpoint_deg_s"]
+	var gyro: PackedFloat64Array = t["gyro_deg_s"]
 	var cap := FPS_CAPS[fps_cap_index]
-	hud.text = "\n".join([
-		"%s   (M1: direct motor input, no flight controller)" % t["name"],
-		"throttle %3d%%   thrust %5.1f N  (weight %.1f N)" % [roundi(throttle * 100.0), t["thrust_n"], t["weight_n"]],
-		"rpm %6d %6d %6d %6d" % [rpm[0], rpm[1], rpm[2], rpm[3]],
+	var lines: Array[String] = [
+		"%s   Acro   %s" % [t["name"], "ARMED" if t["armed"] else "disarmed (Space to arm)"],
+		"sticks   throttle %3d%%   roll %+.2f   pitch %+.2f   yaw %+.2f%s" % [
+			roundi(sticks[0] * 100.0), sticks[1], sticks[2], sticks[3], "   (gamepad)" if pad_active else ""],
+		"rate deg/s   roll %+5d / %+5d   pitch %+5d / %+5d   yaw %+5d / %+5d   (commanded / actual)" % [
+			roundi(setpoint[0]), roundi(gyro[0]), roundi(setpoint[1]), roundi(gyro[1]), roundi(setpoint[2]), roundi(gyro[2])],
+		"rpm %6d %6d %6d %6d   thrust %5.1f N  (weight %.1f N)" % [rpm[0], rpm[1], rpm[2], rpm[3], t["thrust_n"], t["weight_n"]],
 		"battery %5.2f V (%.2f V/cell)   %5.1f A   %3d%%" % [
 			t["bus_voltage_v"], t["bus_voltage_v"] / t["cells"], t["current_a"], roundi(t["soc"] * 100.0)],
 		"speed %5.1f m/s   altitude %6.1f m%s" % [t["speed_m_s"], t["altitude_m"], "   on ground" if t["on_ground"] else ""],
@@ -109,9 +192,14 @@ func _update_hud() -> void:
 			roundi(t["tick_rate_hz"]), "RK4" if sim.integrator == 1 else "Euler",
 			roundi(Engine.get_frames_per_second()), "off" if cap == 0 else str(cap), t["steps_last_frame"]],
 		"",
-		"Shift/Up, Ctrl/Down: throttle   X: cut throttle   W/S: pitch   A/D: roll   Q/E: yaw",
-		"R: reset   T: tick rate   F: fps cap   I: integrator   Esc: quit",
-	])
+		"Space: arm/disarm   W/S: throttle   A/D: yaw   Arrows: pitch/roll   Alt: full stick   X: cut throttle",
+		"Gamepad (Mode 2): left stick throttle/yaw, right stick pitch/roll, A arm, B reset",
+		"R: reset   C: camera   T: tick rate   F: fps cap   I: integrator   Esc: quit",
+	]
+	if message_time > 0.0:
+		lines.append("")
+		lines.append(message)
+	hud.text = "\n".join(lines)
 
 
 func _build_world() -> void:
@@ -152,12 +240,12 @@ func _build_world() -> void:
 			pillar.position = Vector3(ix * 12.0, 2.0, iz * 12.0)
 			add_child(pillar)
 
-	camera = Camera3D.new()
-	camera.position = START + Vector3(0.0, 0.8, 2.2)
-	camera.fov = 80.0
-	camera.near = 0.02
-	add_child(camera)
-	camera.make_current()
+	chase_camera = Camera3D.new()
+	chase_camera.position = START + Vector3(0.0, 0.8, 2.2)
+	chase_camera.fov = 80.0
+	chase_camera.near = 0.02
+	add_child(chase_camera)
+	chase_camera.make_current()
 
 	var layer := CanvasLayer.new()
 	add_child(layer)
@@ -188,6 +276,14 @@ func _build_drone() -> void:
 	nose.material_override = _material(Color(0.9, 0.1, 0.1))
 	nose.position = Vector3(0.0, 0.015, -0.07)
 	drone.add_child(nose)
+
+	# FPV camera: fixed to the frame, tilted up as on a real quad.
+	fpv_camera = Camera3D.new()
+	fpv_camera.position = Vector3(0.0, 0.045, -0.1) # just ahead of the nose
+	fpv_camera.rotation_degrees.x = FPV_TILT_DEG
+	fpv_camera.fov = 110.0
+	fpv_camera.near = 0.02
+	drone.add_child(fpv_camera)
 
 	var prop_mesh := CylinderMesh.new()
 	prop_mesh.top_radius = 0.0635

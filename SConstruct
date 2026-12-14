@@ -5,6 +5,7 @@ Usage:
   scons platform=linux target=template_debug
   scons platform=windows target=template_debug
   scons tests          # build and run the engine-free sim-core unit tests
+  scons experiment     # run the tick-rate experiment (docs/tick-rate-experiment.md)
 
 Delegates compiler/platform setup to godot-cpp's SConstruct, then adds our
 sources. See https://docs.godotengine.org/en/stable/tutorials/scripting/gdextension/
@@ -45,3 +46,20 @@ test_run = test_env.Command(
 )
 AlwaysBuild(test_run)
 Alias("tests", test_run)
+
+# --- Tick-rate experiment: prints tables, rewrites the plots in docs/img/. ---
+tool_objects = [
+    test_env.Object(
+        target="build/tools/" + os.path.splitext(os.path.basename(str(source)))[0],
+        source=source,
+    )
+    for source in Glob("src/core/*.cpp") + ["tools/tick_rate_experiment.cpp"]
+]
+experiment_program = test_env.Program(target="build/tools/tick_rate_experiment", source=tool_objects)
+experiment_run = test_env.Command(
+    "build/tools/ran",
+    experiment_program,
+    '"{}" godot/presets/five_inch.json docs/img'.format(experiment_program[0].abspath),
+)
+AlwaysBuild(experiment_run)
+Alias("experiment", experiment_run)

@@ -45,7 +45,7 @@ public:
 	void reset() { accumulator_ = 0.0; }
 
 private:
-	double dt_ = 1.0 / 500.0;
+	double dt_ = 1.0 / 1000.0; // default rate: see docs/tick-rate-experiment.md
 	double accumulator_ = 0.0;
 };
 

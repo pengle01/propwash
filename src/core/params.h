@@ -7,6 +7,7 @@
 #include <string>
 #include <vector>
 
+#include "core/fc_config.h"
 #include "core/math.h"
 
 namespace propwash {
@@ -75,6 +76,7 @@ struct DroneParams {
 	// true: the full motor torque k_e*i reacts on the frame, so yaw includes the
 	// rotor acceleration term. false: only the aerodynamic torque k_torque*omega^2.
 	bool reaction_includes_rotor_accel = true;
+	FcConfig fc; // flight-controller tune
 	StandPoint stand_point;
 };
 

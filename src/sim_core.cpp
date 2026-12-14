@@ -26,7 +26,9 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_preset", "path"), &SimCore::load_preset);
 	ClassDB::bind_method(D_METHOD("is_loaded"), &SimCore::is_loaded);
 	ClassDB::bind_method(D_METHOD("reset", "position"), &SimCore::reset);
-	ClassDB::bind_method(D_METHOD("set_inputs", "throttle", "roll", "pitch", "yaw"), &SimCore::set_inputs);
+	ClassDB::bind_method(D_METHOD("set_sticks", "throttle", "roll", "pitch", "yaw"), &SimCore::set_sticks);
+	ClassDB::bind_method(D_METHOD("set_armed", "armed"), &SimCore::set_armed);
+	ClassDB::bind_method(D_METHOD("is_armed"), &SimCore::is_armed);
 	ClassDB::bind_method(D_METHOD("advance", "frame_time_s"), &SimCore::advance);
 	ClassDB::bind_method(D_METHOD("get_interpolated_transform"), &SimCore::get_interpolated_transform);
 	ClassDB::bind_method(D_METHOD("get_rotor_positions"), &SimCore::get_rotor_positions);
@@ -61,43 +63,48 @@ bool SimCore::load_preset(const String &path) {
 		return false;
 	}
 
-	const propwash::Vec3 position = sim_ ? current_.position : propwash::Vec3{};
-	sim_ = std::make_unique<propwash::QuadSim>(params);
-	sim_->integrator = integrator_;
-	sim_->ground_enabled = ground_enabled_;
-	mixer_ = propwash::build_mixer(params.rotors);
+	const propwash::Vec3 position = craft_ ? current_.position : propwash::Vec3{};
+	craft_ = std::make_unique<propwash::FlightSim>(params);
+	craft_->sim.integrator = integrator_;
+	craft_->sim.ground_enabled = ground_enabled_;
 	reset(to_godot(position));
 	return true;
 }
 
 void SimCore::reset(const Vector3 &position) {
-	if (!sim_) {
+	if (!craft_) {
 		return;
 	}
-	sim_->reset({ position.x, position.y, position.z });
-	previous_ = sim_->state().body;
+	craft_->reset({ position.x, position.y, position.z });
+	previous_ = craft_->sim.state().body;
 	current_ = previous_;
 	loop_.reset();
-	commands_.fill(0.0);
 	steps_last_frame_ = 0;
 }
 
-void SimCore::set_inputs(double throttle, double roll, double pitch, double yaw) {
-	throttle_ = throttle;
-	roll_ = roll;
-	pitch_ = pitch;
-	yaw_ = yaw;
+void SimCore::set_sticks(double throttle, double roll, double pitch, double yaw) {
+	sticks_.throttle = throttle;
+	sticks_.roll = roll;
+	sticks_.pitch = pitch;
+	sticks_.yaw = yaw;
+}
+
+bool SimCore::set_armed(bool armed) {
+	return craft_ ? craft_->fc.set_armed(armed, sticks_) : false;
+}
+
+bool SimCore::is_armed() const {
+	return craft_ && craft_->fc.armed();
 }
 
 int SimCore::advance(double frame_time_s) {
-	if (!sim_) {
+	if (!craft_) {
 		return 0;
 	}
 	steps_last_frame_ = loop_.advance(frame_time_s, [this](double dt) {
-		commands_ = propwash::mix(mixer_, throttle_, roll_, pitch_, yaw_);
 		previous_ = current_;
-		sim_->step(commands_, dt);
-		current_ = sim_->state().body;
+		craft_->step(sticks_, dt);
+		current_ = craft_->sim.state().body;
 	});
 	return steps_last_frame_;
 }
@@ -111,8 +118,8 @@ Transform3D SimCore::get_interpolated_transform() const {
 
 PackedVector3Array SimCore::get_rotor_positions() const {
 	PackedVector3Array out;
-	if (sim_) {
-		for (const propwash::RotorMount &rotor : sim_->params().rotors) {
+	if (craft_) {
+		for (const propwash::RotorMount &rotor : craft_->sim.params().rotors) {
 			out.push_back(to_godot(rotor.position));
 		}
 	}
@@ -124,26 +131,38 @@ Dictionary SimCore::get_telemetry() const {
 	d["tick_rate_hz"] = loop_.rate_hz();
 	d["steps_last_frame"] = steps_last_frame_;
 	d["alpha"] = loop_.alpha();
-	if (!sim_) {
+	if (!craft_) {
 		return d;
 	}
-	const propwash::SimState &s = sim_->state();
+	const propwash::SimState &s = craft_->sim.state();
+	const propwash::DroneParams &params = craft_->sim.params();
+	const propwash::FcTelemetry &fc = craft_->fc.telemetry();
 	PackedFloat64Array rpm;
 	PackedFloat64Array commands;
+	PackedFloat64Array setpoint;
+	PackedFloat64Array gyro;
 	double thrust = 0.0;
 	for (int i = 0; i < propwash::kRotorCount; ++i) {
 		rpm.push_back(s.rotor_omega_rad_s[i] * 60.0 / kTwoPi);
-		commands.push_back(commands_[i]);
+		commands.push_back(craft_->motor_commands[i]);
 		thrust += s.rotor_thrust_n[i];
 	}
-	d["name"] = String::utf8(sim_->params().name.c_str());
+	for (int axis = 0; axis < 3; ++axis) {
+		setpoint.push_back(fc.setpoint_deg_s[axis]);
+		gyro.push_back(fc.gyro_deg_s[axis]);
+	}
+	d["name"] = String::utf8(params.name.c_str());
 	d["time_s"] = s.time_s;
+	d["armed"] = craft_->fc.armed();
 	d["rpm"] = rpm;
 	d["motor_commands"] = commands;
+	// Roll, pitch, yaw in deg/s: + = roll right, nose up, nose right.
+	d["setpoint_deg_s"] = setpoint;
+	d["gyro_deg_s"] = gyro;
 	d["thrust_n"] = thrust;
-	d["weight_n"] = sim_->params().body.mass_kg * sim_->gravity_m_s2;
+	d["weight_n"] = params.body.mass_kg * craft_->sim.gravity_m_s2;
 	d["bus_voltage_v"] = s.battery.bus_voltage_v;
-	d["cells"] = sim_->params().battery.cells;
+	d["cells"] = params.battery.cells;
 	d["current_a"] = s.total_current_a;
 	d["soc"] = s.battery.soc;
 	d["speed_m_s"] = propwash::length(s.body.velocity);
@@ -153,15 +172,15 @@ Dictionary SimCore::get_telemetry() const {
 }
 
 void SimCore::set_tick_rate_hz(double hz) {
-	// The settings UI offers 250-2000 Hz; the wider clamp leaves room for the
-	// tick-rate experiment (SPEC.md, M2).
+	// The settings UI offers 250-2000 Hz; the wider clamp leaves room for
+	// comparing rates (see docs/tick-rate-experiment.md).
 	loop_.set_rate_hz(std::clamp(hz, 100.0, 8000.0));
 }
 
 void SimCore::set_integrator(int integrator) {
 	integrator_ = integrator == 1 ? propwash::Integrator::RK4 : propwash::Integrator::SemiImplicitEuler;
-	if (sim_) {
-		sim_->integrator = integrator_;
+	if (craft_) {
+		craft_->sim.integrator = integrator_;
 	}
 }
 
@@ -171,7 +190,7 @@ int SimCore::get_integrator() const {
 
 void SimCore::set_ground_enabled(bool enabled) {
 	ground_enabled_ = enabled;
-	if (sim_) {
-		sim_->ground_enabled = enabled;
+	if (craft_) {
+		craft_->sim.ground_enabled = enabled;
 	}
 }

@@ -41,6 +41,37 @@
     "ocv_soc": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
     "ocv_volts_per_cell": [3.27, 3.69, 3.73, 3.77, 3.80, 3.84, 3.87, 3.95, 4.02, 4.11, 4.20]
   },
+  "flight_controller": {
+    "notes": [
+      "Numbers use the Betaflight configurator's scales. These are the Betaflight 4.5 defaults",
+      "(a stock 5-inch tune). Arrays are [roll, pitch, yaw]. Anything left out keeps its default;",
+      "see src/core/fc_config.h for every setting."
+    ],
+    "rates_type": "actual",
+    "rc_rate": [7, 7, 7],
+    "rate": [67, 67, 67],
+    "expo": [0, 0, 0],
+    "rx_rate_hz": 250,
+    "p": [45, 47, 45],
+    "i": [80, 84, 80],
+    "d": [40, 46, 0],
+    "d_min": [30, 34, 0],
+    "f": [120, 125, 120],
+    "iterm_relax_cutoff_hz": 15,
+    "anti_gravity_gain": 80,
+    "tpa_rate": 65,
+    "tpa_breakpoint": 0.35,
+    "gyro_lpf1_min_hz": 250,
+    "gyro_lpf1_max_hz": 500,
+    "gyro_lpf2_hz": 500,
+    "dterm_lpf1_min_hz": 75,
+    "dterm_lpf1_max_hz": 150,
+    "dterm_lpf2_hz": 150,
+    "airmode": true,
+    "motor_idle": 0.055,
+    "motor_output_limit": 1.0,
+    "thrust_linear": 0
+  },
   "reference": {
     "stand_point": {
       "source": "Vendor data, MAD BSC 2207.5 V2 1777 KV, 6S, GF51466 prop, 100% throttle",

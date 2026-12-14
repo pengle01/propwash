@@ -41,6 +41,9 @@ scons platform=windows target=template_debug
 # Sim-core unit tests (engine-free; builds and runs build/tests/propwash_tests)
 scons tests
 
+# Tick-rate experiment (prints tables, rewrites docs/img/tick-rate-*.svg)
+scons experiment
+
 # Run: open the Godot project in the editor, or
 godot --path godot/
 ```
@@ -51,23 +54,29 @@ per-platform library names).
 ## Layout
 
 - `src/core/` — engine-free sim: maths, rigid body + integrators, motor, battery, mixer,
-  force contributors, `QuadSim`, fixed-step loop, preset loader. **No Godot includes here.**
+  force contributors, `QuadSim`, flight controller (rates, filters, PID), `FlightSim`
+  (controller + physics), fixed-step loop, preset loader. **No Godot includes here.**
 - `src/` — the Godot bridge (`SimCore` node): owns the fixed-step loop and interpolation.
 - `tests/` — unit tests for `src/core/` with a tiny built-in harness (no test dependency).
-- `godot/presets/*.json` — drone parameters. The game and the tests load the same files.
-- `godot/main.gd` — test scene glue: keyboard input, placeholder drone, HUD.
+- `tools/` — engine-free experiments (tick-rate comparison). `docs/` — their write-ups.
+- `godot/presets/*.json` — drone parameters and flight-controller tune (configurator
+  number scales). The game and the tests load the same files.
+- `godot/main.gd` — test scene glue: keyboard/gamepad sticks, placeholder drone, HUD.
 
-Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands: roll + =
-right, pitch + = nose up, yaw + = nose right. Rotor order follows Betaflight (1 rear right,
-2 front right, 3 rear left, 4 front left).
+Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands and
+controller axes: roll + = right, pitch + = nose up, yaw + = nose right. Stick input
+(`RcInput`): + = stick right / forward / right, so pitch stick forward = nose down. Rotor
+order follows Betaflight (1 rear right, 2 front right, 3 rear left, 4 front left).
 
 ## Architecture rules (do not violate without asking)
 
 - **Decouple physics from rendering.** Fixed-step physics/FC loop with an accumulator;
   render frames interpolate between the two most recent physics states.
-- **Parameterizable tick rate.** Physics/FC step is a setting (default 500 Hz,
-  provisional until the M2 tick-rate experiment; range ~250–2000 Hz). FC loop rate may be
-  an integer multiple of the physics rate — keep explicit.
+- **Parameterizable tick rate.** Physics/FC step is a setting (default 1 kHz, from
+  `docs/tick-rate-experiment.md`; range ~250–2000 Hz). FC loop rate may be an integer
+  multiple of the physics rate (`steps_per_physics_step`, default 1) — keep explicit.
+- **Betaflight is GPL-3.0; this repo is MIT.** Implement flight-controller behaviour from
+  documented formulas and defaults only. Never copy, translate or port Betaflight source.
 - **Drone parameters are DATA** (resource/JSON the tuning UI edits), never hardcoded.
 - **Aerodynamics = pluggable force/torque contributors** (drag, ground effect, prop wash...),
   so new effects drop in without touching the integrator.
@@ -124,5 +133,11 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   (38 core tests pass; scene flies with direct motor input). Windows not yet verified.
   The 5-inch preset's motor constants are fitted to a vendor thrust-stand point; its
   inertia, rotor inertia, current limit and battery values are estimates (see the preset).
-- Next: **M2 — flight controller (Acro)**, ending with the tick-rate experiment.
+- **M2 — flight controller (Acro):** implemented and verified on Linux (65 core tests
+  pass; flies on stock Betaflight 4.5 gains with keyboard or gamepad). Windows not yet
+  verified. Tick-rate experiment done: default is now 1 kHz. Not modelled yet: feedforward
+  jitter reduction and duplicate-frame handling, dynamic notch / RPM filters, dynamic idle,
+  throttle curve. Known gap: the loop tolerates ~12× stock P/D before oscillating, far more
+  than a real quad, because sensor/ESC delays and noise are not modelled.
+- Next: **M3 — input (RadioMaster Pocket)**.
 - License: MIT.

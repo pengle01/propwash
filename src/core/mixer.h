@@ -21,10 +21,14 @@ MixerTable build_mixer(const std::array<RotorMount, kRotorCount> &rotors);
 // throttle 0..1 and axis demands (in motor-command units) -> per-motor commands 0..1.
 //
 // Saturation handling: if the axis mix spans more than the full motor range it
-// is scaled down to fit, keeping the roll/pitch/yaw ratio. With `airmode` the
-// throttle is then shifted just enough that no motor clips, so attitude
-// authority survives at zero and full throttle. Without it the commands are
-// simply clipped.
-std::array<double, kRotorCount> mix(const MixerTable &table, double throttle, double roll, double pitch, double yaw, bool airmode = true);
+// is scaled down to fit, keeping the roll/pitch/yaw ratio. The throttle is
+// then shifted just enough that no motor clips, so attitude authority survives
+// at zero and full throttle. Without `airmode` the axis mix is also faded to
+// half strength as throttle falls from 50% to zero.
+//
+// `mix_range`, if given, receives the span of the axis mix before any scaling
+// (above 1 means the motors cannot deliver the demand); the flight controller
+// uses it to stop I-term windup.
+std::array<double, kRotorCount> mix(const MixerTable &table, double throttle, double roll, double pitch, double yaw, bool airmode = true, double *mix_range = nullptr);
 
 } // namespace propwash

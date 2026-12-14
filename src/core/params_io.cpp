@@ -215,6 +215,97 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 		}
 	}
 
+	// Optional tune; anything left out keeps its default.
+	if (const JsonValue *fc = root.find("flight_controller"); fc && fc->type == JsonValue::Type::Object) {
+		FcConfig &c = p.fc;
+		if (const JsonValue *type = fc->find("rates_type"); type && type->type == JsonValue::Type::String) {
+			if (type->string == "betaflight") {
+				c.rates_type = RatesType::Betaflight;
+			} else if (type->string == "actual") {
+				c.rates_type = RatesType::Actual;
+			} else if (type->string == "kiss") {
+				c.rates_type = RatesType::Kiss;
+			} else if (type->string == "raceflight") {
+				c.rates_type = RatesType::RaceFlight;
+			} else if (type->string == "quick") {
+				c.rates_type = RatesType::Quick;
+			} else {
+				r.fail("'rates_type' must be betaflight, actual, kiss, raceflight or quick");
+			}
+		}
+		struct AxisField {
+			const char *key;
+			Axis3 *value;
+		};
+		const AxisField axis_fields[] = {
+			{ "rc_rate", &c.rc_rate }, { "rate", &c.rate }, { "expo", &c.expo },
+			{ "p", &c.p }, { "i", &c.i }, { "d", &c.d }, { "d_min", &c.d_min }, { "f", &c.f },
+		};
+		for (const AxisField &field : axis_fields) {
+			if (fc->find(field.key)) {
+				r.numbers(*fc, field.key, 3, field.value->data());
+			}
+		}
+		struct NumberField {
+			const char *key;
+			double *value;
+		};
+		const NumberField number_fields[] = {
+			{ "rate_limit_deg_s", &c.rate_limit_deg_s },
+			{ "rx_rate_hz", &c.rx_rate_hz },
+			{ "rc_smoothing_auto_factor", &c.rc_smoothing_auto_factor },
+			{ "deadband", &c.deadband },
+			{ "d_min_gain", &c.d_min_gain },
+			{ "d_min_advance", &c.d_min_advance },
+			{ "pidsum_limit", &c.pidsum_limit },
+			{ "pidsum_limit_yaw", &c.pidsum_limit_yaw },
+			{ "iterm_relax_cutoff_hz", &c.iterm_relax_cutoff_hz },
+			{ "iterm_windup", &c.iterm_windup },
+			{ "iterm_limit", &c.iterm_limit },
+			{ "feedforward_smooth_factor", &c.feedforward_smooth_factor },
+			{ "feedforward_boost", &c.feedforward_boost },
+			{ "feedforward_max_rate_limit", &c.feedforward_max_rate_limit },
+			{ "anti_gravity_gain", &c.anti_gravity_gain },
+			{ "anti_gravity_cutoff_hz", &c.anti_gravity_cutoff_hz },
+			{ "anti_gravity_p_gain", &c.anti_gravity_p_gain },
+			{ "tpa_rate", &c.tpa_rate },
+			{ "tpa_breakpoint", &c.tpa_breakpoint },
+			{ "gyro_lpf1_min_hz", &c.gyro_lpf1_min_hz },
+			{ "gyro_lpf1_max_hz", &c.gyro_lpf1_max_hz },
+			{ "gyro_lpf1_expo", &c.gyro_lpf1_expo },
+			{ "gyro_lpf2_hz", &c.gyro_lpf2_hz },
+			{ "dterm_lpf1_min_hz", &c.dterm_lpf1_min_hz },
+			{ "dterm_lpf1_max_hz", &c.dterm_lpf1_max_hz },
+			{ "dterm_lpf1_expo", &c.dterm_lpf1_expo },
+			{ "dterm_lpf2_hz", &c.dterm_lpf2_hz },
+			{ "yaw_lowpass_hz", &c.yaw_lowpass_hz },
+			{ "motor_idle", &c.motor_idle },
+			{ "motor_output_limit", &c.motor_output_limit },
+			{ "thrust_linear", &c.thrust_linear },
+			{ "throttle_boost", &c.throttle_boost },
+			{ "throttle_boost_cutoff_hz", &c.throttle_boost_cutoff_hz },
+		};
+		for (const NumberField &field : number_fields) {
+			*field.value = r.number_or(*fc, field.key, *field.value);
+		}
+		c.airmode = r.bool_or(*fc, "airmode", c.airmode);
+		c.steps_per_physics_step = static_cast<int>(r.number_or(*fc, "steps_per_physics_step", c.steps_per_physics_step));
+
+		if (r.error.empty()) {
+			if (c.steps_per_physics_step < 1) {
+				r.fail("'steps_per_physics_step' must be at least 1");
+			} else if (c.deadband < 0.0 || c.deadband >= 1.0) {
+				r.fail("'deadband' must be in [0, 1)");
+			} else if (c.motor_idle < 0.0 || c.motor_output_limit > 1.0 || c.motor_idle >= c.motor_output_limit) {
+				r.fail("need 0 <= motor_idle < motor_output_limit <= 1");
+			} else if (c.tpa_breakpoint < 0.0 || c.tpa_breakpoint >= 1.0) {
+				r.fail("'tpa_breakpoint' must be in [0, 1)");
+			} else if (c.rx_rate_hz < 0.0 || c.iterm_limit < 0.0 || c.pidsum_limit <= 0.0 || c.pidsum_limit_yaw <= 0.0) {
+				r.fail("flight_controller limits and rates must not be negative");
+			}
+		}
+	}
+
 	// Optional reference data.
 	if (const JsonValue *reference = root.find("reference"); reference && reference->type == JsonValue::Type::Object) {
 		if (const JsonValue *stand = reference->find("stand_point"); stand && stand->type == JsonValue::Type::Object) {
