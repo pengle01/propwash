@@ -284,6 +284,8 @@ func _update_hud(sticks: Array[float]) -> void:
 		"battery %5.2f V (%.2f V/cell)   %5.1f A   %3d%%" % [
 			t["bus_voltage_v"], t["bus_voltage_v"] / t["cells"], t["current_a"], roundi(t["soc"] * 100.0)],
 		"speed %5.1f m/s   altitude %6.1f m%s" % [t["speed_m_s"], t["altitude_m"], "   on ground" if t["on_ground"] else ""],
+		"air   drag %5.1f N   ground effect %+3d%%   prop wash %3d%%" % [
+			t["drag_n"], roundi((t["ground_effect_factor"] - 1.0) * 100.0), roundi(t["prop_wash_level"] * 100.0)],
 		"physics %d Hz (%s)   render %d fps (cap %s)   steps this frame %d" % [
 			roundi(t["tick_rate_hz"]), "RK4" if sim.integrator == 1 else "Euler",
 			roundi(Engine.get_frames_per_second()), "off" if cap == 0 else str(cap), t["steps_last_frame"]],

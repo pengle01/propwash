@@ -44,7 +44,7 @@ struct Config {
 class TorquePulse : public ForceContributor {
 public:
 	double start_s = 0.2, length_s = 0.02, torque_nm = 0.15;
-	void apply(const ContributorContext &context, Wrench &wrench) override {
+	void apply(const ContributorContext &context, Wrench &wrench, AeroTelemetry &) override {
 		if (context.time_s >= start_s && context.time_s < start_s + length_s) {
 			wrench.torque_body += Vec3{ 0.0, 0.0, -torque_nm }; // rolls right
 		}
@@ -269,6 +269,15 @@ int main(int argc, char **argv) {
 		std::printf("preset failed to load: %s\n", error.c_str());
 		return 2;
 	}
+
+	// The experiment compares the control loop across tick rates; the
+	// aerodynamic effects (added later, M5) are switched off so it stays the
+	// comparison written up in docs/tick-rate-experiment.md.
+	params.aero.rotor_drag_coeff = 0.0;
+	params.aero.body_drag_area_m2 = {};
+	params.aero.ground_effect_strength = 0.0;
+	params.aero.prop_wash_strength = 0.0;
+	params.motor.prop_effective_pitch_m = 0.0;
 
 	const double throttle = hover_throttle(params);
 	const Config reference{ "8 kHz (reference)", kReferenceHz, 1 };

@@ -33,6 +33,18 @@ struct Registrar {
 // The 5-inch preset, loaded once by main() from the same file the game uses.
 propwash::DroneParams &preset();
 
+// The 5-inch preset with every aerodynamic effect off, for tests of the
+// mechanics alone.
+inline propwash::DroneParams vacuum_preset() {
+	propwash::DroneParams params = preset();
+	params.aero.rotor_drag_coeff = 0.0;
+	params.aero.body_drag_area_m2 = {};
+	params.aero.ground_effect_strength = 0.0;
+	params.aero.prop_wash_strength = 0.0;
+	params.motor.prop_effective_pitch_m = 0.0;
+	return params;
+}
+
 // Another preset from the same folder, e.g. "tinywhoop.json". Loaded on first use.
 const propwash::DroneParams &preset_file(const std::string &file_name);
 

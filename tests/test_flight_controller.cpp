@@ -83,7 +83,7 @@ double hover_throttle() {
 class ConstantTorque : public ForceContributor {
 public:
 	Vec3 torque;
-	void apply(const ContributorContext &, Wrench &wrench) override { wrench.torque_body += torque; }
+	void apply(const ContributorContext &, Wrench &wrench, AeroTelemetry &) override { wrench.torque_body += torque; }
 };
 
 } // namespace
@@ -520,7 +520,7 @@ TEST(flight_rejects_a_steady_disturbance) {
 
 TEST(flight_airmode_keeps_control_at_zero_throttle) {
 	for (int airmode = 0; airmode < 2; ++airmode) {
-		DroneParams params = test::preset();
+		DroneParams params = test::vacuum_preset(); // falling: no wake to rock it
 		params.fc.airmode = airmode == 1;
 		FlightSim craft(params);
 		craft.reset({ 0.0, 100.0, 0.0 });

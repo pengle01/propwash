@@ -15,9 +15,18 @@ struct ContributorContext {
 	const RigidBodyState *body = nullptr;
 	std::array<double, kRotorCount> rotor_omega_rad_s{};
 	std::array<double, kRotorCount> rotor_thrust_n{};
-	double air_density_kg_m3 = 1.225;
 	double time_s = 0.0;
 	double dt = 0.0;
+	double ground_height_m = 0.0;
+	bool ground_present = false;
+	Vec3 wind_world; // air velocity, m/s; every effect uses velocity relative to it
+};
+
+// What the effects did this step, for the HUD and tests.
+struct AeroTelemetry {
+	double ground_effect_factor = 1.0; // mean thrust multiplier over the rotors
+	double prop_wash_level = 0.0; // 0..1, mean over the rotors: how deep in the wake band
+	Vec3 drag_force_world;
 };
 
 class ForceContributor {
@@ -25,7 +34,11 @@ public:
 	virtual ~ForceContributor() = default;
 
 	// Add this effect's load to `wrench` (force in world frame, torque in body frame).
-	virtual void apply(const ContributorContext &context, Wrench &wrench) = 0;
+	// It may record what it did in `telemetry`.
+	virtual void apply(const ContributorContext &context, Wrench &wrench, AeroTelemetry &telemetry) = 0;
+
+	// Back to the start state, so a reset flight replays identically.
+	virtual void reset() {}
 
 	// 0 disables the effect, 1 is full strength; the sim scales the contribution.
 	double gain = 1.0;

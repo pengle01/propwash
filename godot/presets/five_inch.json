@@ -27,6 +27,8 @@
     "rotor_inertia_kg_m2": 7.0e-6,
     "k_thrust": 1.77532e-6,
     "k_torque": 2.26744e-8,
+    "prop_radius_m": 0.0648,
+    "prop_effective_pitch_m": 0.154,
     "max_current_a": 80,
     "active_braking": true,
     "reaction_includes_rotor_accel": true,
@@ -40,6 +42,24 @@
     "pack_resistance_ohm": 0.020,
     "ocv_soc": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
     "ocv_volts_per_cell": [3.27, 3.69, 3.73, 3.77, 3.80, 3.84, 3.87, 3.95, 4.02, 4.11, 4.20]
+  },
+  "aerodynamics": {
+    "notes": [
+      "ESTIMATES, to be tuned against the team's quad (top speed, coast-down, blackbox logs).",
+      "rotor_drag_coeff: N per (m/s) per (rad/s) of summed rotor speed; about 0.29 N s/m at hover.",
+      "body_drag_area_m2: drag coefficient x area for motion along body X (sideways), Y (vertical), Z (forward).",
+      "prop_wash_strength is the overall slider: 0 switches prop wash off."
+    ],
+    "air_density_kg_m3": 1.225,
+    "rotor_drag_coeff": 7.4e-5,
+    "body_drag_area_m2": [0.008, 0.015, 0.006],
+    "ground_effect_strength": 1.0,
+    "ground_effect_max": 1.2,
+    "prop_wash_strength": 1.0,
+    "prop_wash_mean_loss": 0.2,
+    "prop_wash_amplitude": 0.3,
+    "prop_wash_min_hz": 5,
+    "prop_wash_max_hz": 40
   },
   "flight_controller": {
     "notes": [

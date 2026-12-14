@@ -148,6 +148,20 @@ std::vector<NumberField> number_fields(FcConfig &c) {
 	};
 }
 
+std::vector<NumberField> aero_fields(AeroParams &a) {
+	return {
+		{ "air_density_kg_m3", &a.air_density_kg_m3 },
+		{ "rotor_drag_coeff", &a.rotor_drag_coeff },
+		{ "ground_effect_strength", &a.ground_effect_strength },
+		{ "ground_effect_max", &a.ground_effect_max },
+		{ "prop_wash_strength", &a.prop_wash_strength },
+		{ "prop_wash_mean_loss", &a.prop_wash_mean_loss },
+		{ "prop_wash_amplitude", &a.prop_wash_amplitude },
+		{ "prop_wash_min_hz", &a.prop_wash_min_hz },
+		{ "prop_wash_max_hz", &a.prop_wash_max_hz },
+	};
+}
+
 const char *const kRatesTypeNames[] = { "betaflight", "actual", "kiss", "raceflight", "quick" };
 
 std::string num(double value) {
@@ -270,6 +284,11 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 		p.motor.rotor_inertia_kg_m2 = r.positive(*motor, "rotor_inertia_kg_m2");
 		p.motor.k_thrust = r.positive(*motor, "k_thrust");
 		p.motor.k_torque = r.positive(*motor, "k_torque");
+		p.motor.prop_radius_m = r.number_or(*motor, "prop_radius_m", 0.0);
+		p.motor.prop_effective_pitch_m = r.number_or(*motor, "prop_effective_pitch_m", 0.0);
+		if (r.error.empty() && (p.motor.prop_radius_m < 0.0 || p.motor.prop_effective_pitch_m < 0.0)) {
+			r.fail("prop radius and pitch must not be negative");
+		}
 		p.motor.max_current_a = r.number_or(*motor, "max_current_a", p.motor.max_current_a);
 		p.motor.active_braking = r.bool_or(*motor, "active_braking", p.motor.active_braking);
 		p.motor.lag_max_omega_rad_s = r.number_or(*motor, "lag_max_omega_rad_s", 0.0);
@@ -306,6 +325,33 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 			}
 			if (p.battery.pack_resistance_ohm < 0.0) {
 				r.fail("'pack_resistance_ohm' must not be negative");
+			}
+		}
+	}
+
+	// Optional aerodynamics; anything left out keeps its default.
+	if (const JsonValue *aero = root.find("aerodynamics"); aero && aero->type == JsonValue::Type::Object) {
+		for (const NumberField &field : aero_fields(p.aero)) {
+			*field.value = r.number_or(*aero, field.key, *field.value);
+		}
+		if (aero->find("body_drag_area_m2")) {
+			double area[3] = {};
+			if (r.numbers(*aero, "body_drag_area_m2", 3, area)) {
+				p.aero.body_drag_area_m2 = { area[0], area[1], area[2] };
+			}
+		}
+		if (r.error.empty()) {
+			const AeroParams &a = p.aero;
+			if (!(a.air_density_kg_m3 > 0.0)) {
+				r.fail("'air_density_kg_m3' must be greater than 0");
+			} else if (a.rotor_drag_coeff < 0.0 || a.body_drag_area_m2.x < 0.0 || a.body_drag_area_m2.y < 0.0 || a.body_drag_area_m2.z < 0.0) {
+				r.fail("drag coefficients must not be negative");
+			} else if (a.ground_effect_strength < 0.0 || a.ground_effect_max < 1.0 || a.ground_effect_max > 3.0) {
+				r.fail("need ground_effect_strength >= 0 and 1 <= ground_effect_max <= 3");
+			} else if (a.prop_wash_strength < 0.0 || a.prop_wash_mean_loss < 0.0 || a.prop_wash_mean_loss > 1.0 || a.prop_wash_amplitude < 0.0 || a.prop_wash_amplitude > 1.0) {
+				r.fail("need prop_wash_strength >= 0 and mean loss and amplitude in [0, 1]");
+			} else if (!(a.prop_wash_min_hz > 0.0) || a.prop_wash_max_hz < a.prop_wash_min_hz) {
+				r.fail("need 0 < prop_wash_min_hz <= prop_wash_max_hz");
 			}
 		}
 	}
@@ -421,6 +467,8 @@ std::string drone_params_to_json(const DroneParams &params) {
 	o += "    \"rotor_inertia_kg_m2\": " + num(m.rotor_inertia_kg_m2) + ",\n";
 	o += "    \"k_thrust\": " + num(m.k_thrust) + ",\n";
 	o += "    \"k_torque\": " + num(m.k_torque) + ",\n";
+	o += "    \"prop_radius_m\": " + num(m.prop_radius_m) + ",\n";
+	o += "    \"prop_effective_pitch_m\": " + num(m.prop_effective_pitch_m) + ",\n";
 	o += "    \"max_current_a\": " + num(m.max_current_a) + ",\n";
 	o += std::string("    \"active_braking\": ") + (m.active_braking ? "true" : "false") + ",\n";
 	o += std::string("    \"reaction_includes_rotor_accel\": ") + (p.reaction_includes_rotor_accel ? "true" : "false") + ",\n";
@@ -434,6 +482,12 @@ std::string drone_params_to_json(const DroneParams &params) {
 	o += "    \"pack_resistance_ohm\": " + num(p.battery.pack_resistance_ohm) + ",\n";
 	o += "    \"ocv_soc\": " + num_list(p.battery.ocv_soc) + ",\n";
 	o += "    \"ocv_volts_per_cell\": " + num_list(p.battery.ocv_volts_per_cell) + "\n  },\n";
+
+	o += "  \"aerodynamics\": {\n";
+	for (const NumberField &field : aero_fields(p.aero)) {
+		o += std::string("    \"") + field.key + "\": " + num(*field.value) + ",\n";
+	}
+	o += "    \"body_drag_area_m2\": [" + num(p.aero.body_drag_area_m2.x) + ", " + num(p.aero.body_drag_area_m2.y) + ", " + num(p.aero.body_drag_area_m2.z) + "]\n  },\n";
 
 	o += "  \"flight_controller\": {\n";
 	o += std::string("    \"rates_type\": \"") + kRatesTypeNames[static_cast<int>(p.fc.rates_type)] + "\",\n";

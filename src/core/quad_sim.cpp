@@ -1,5 +1,7 @@
 #include "core/quad_sim.h"
 
+#include "core/aero.h"
+
 #include <cmath>
 #include <utility>
 
@@ -7,6 +9,11 @@ namespace propwash {
 
 QuadSim::QuadSim(const DroneParams &params) {
 	set_params(params);
+	// The standard effects; each reads its settings from the parameters, so
+	// live tuning reaches them without rebuilding.
+	add_contributor(std::make_unique<DragContributor>());
+	add_contributor(std::make_unique<GroundEffectContributor>());
+	add_contributor(std::make_unique<PropWashContributor>());
 	reset();
 }
 
@@ -23,6 +30,9 @@ void QuadSim::reset(const Vec3 &position) {
 	state_ = SimState{};
 	state_.body.position = position;
 	step_battery(params_.battery, state_.battery, 0.0, 0.0);
+	for (const auto &contributor : contributors_) {
+		contributor->reset();
+	}
 }
 
 void QuadSim::add_contributor(std::unique_ptr<ForceContributor> contributor) {
@@ -35,7 +45,7 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 	// Battery first, from the previous tick's current.
 	step_battery(params_.battery, state_.battery, state_.total_current_a, dt);
 
-	const Vec3 velocity_body = inverse_rotate(body.orientation, body.velocity);
+	const Vec3 velocity_body = inverse_rotate(body.orientation, body.velocity - wind_world);
 	const Vec3 up{ 0.0, 1.0, 0.0 };
 
 	double thrust_total = 0.0;
@@ -70,12 +80,16 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 		context.rotor_thrust_n = state_.rotor_thrust_n;
 		context.time_s = state_.time_s;
 		context.dt = dt;
+		context.ground_present = ground_enabled;
+		context.ground_height_m = ground_height_m;
+		context.wind_world = wind_world;
+		state_.aero = AeroTelemetry{};
 		for (const auto &contributor : contributors_) {
 			if (contributor->gain == 0.0) {
 				continue;
 			}
 			Wrench extra;
-			contributor->apply(context, extra);
+			contributor->apply(context, extra, state_.aero);
 			wrench.force_world += extra.force_world * contributor->gain;
 			wrench.torque_body += extra.torque_body * contributor->gain;
 		}

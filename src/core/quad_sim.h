@@ -23,6 +23,7 @@ struct SimState {
 	double total_current_a = 0.0; // battery current during the last step
 	double time_s = 0.0;
 	bool on_ground = false;
+	AeroTelemetry aero;
 };
 
 class QuadSim {
@@ -51,6 +52,8 @@ public:
 	// `ground_height_m` and damps it while it rests there.
 	bool ground_enabled = false;
 	double ground_height_m = 0.0;
+
+	Vec3 wind_world; // steady wind, m/s (world frame)
 
 private:
 	DroneParams params_;

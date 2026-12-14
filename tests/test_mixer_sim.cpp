@@ -38,7 +38,7 @@ double find_hover_duty(const DroneParams &params) {
 class ConstantForce : public ForceContributor {
 public:
 	Vec3 force;
-	void apply(const ContributorContext &, Wrench &wrench) override { wrench.force_world += force; }
+	void apply(const ContributorContext &, Wrench &wrench, AeroTelemetry &) override { wrench.force_world += force; }
 };
 
 } // namespace
@@ -103,7 +103,7 @@ TEST(mixer_scales_oversized_demands_and_keeps_their_ratio) {
 }
 
 TEST(sim_falls_freely_with_motors_off) {
-	QuadSim sim(test::preset());
+	QuadSim sim(test::vacuum_preset());
 	run(sim, { 0.0, 0.0, 0.0, 0.0 }, 1.0);
 	CHECK_NEAR(sim.state().body.velocity.y, -sim.gravity_m_s2, 1e-9);
 	CHECK_NEAR(length(sim.state().body.angular_velocity), 0.0, 1e-12);
@@ -211,7 +211,7 @@ TEST(sim_is_deterministic) {
 }
 
 TEST(sim_contributors_add_force_and_respect_gain) {
-	const DroneParams &params = test::preset();
+	const DroneParams params = test::vacuum_preset();
 	for (double gain : { 1.0, 0.5, 0.0 }) {
 		QuadSim sim(params);
 		auto push = std::make_unique<ConstantForce>();

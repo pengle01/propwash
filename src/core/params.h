@@ -31,6 +31,12 @@ struct MotorParams {
 	double rotor_inertia_kg_m2 = 0.0; // prop + motor bell about the spin axis
 	double k_thrust = 0.0; // N per (rad/s)^2: thrust = k_thrust * omega^2
 	double k_torque = 0.0; // N*m per (rad/s)^2: aerodynamic prop torque = k_torque * omega^2
+	// Propeller geometry, for the aerodynamic effects. 0 = effect off.
+	double prop_radius_m = 0.0; // disc radius: ground effect and prop wash
+	// Thrust falls linearly with the air speed through the disc and reaches
+	// zero when the craft advances this far per prop revolution (about 1.3x
+	// the geometric pitch).
+	double prop_effective_pitch_m = 0.0;
 	double max_current_a = 1e9; // ESC current limit (phase current)
 	bool active_braking = true; // true: current may go negative ("damped light"); false: coast down
 
@@ -58,6 +64,32 @@ struct BodyParams {
 	double ground_clearance_m = 0.0; // centre of mass height when resting on the ground
 };
 
+// Aerodynamic effects beyond static thrust. Each is a force contributor (see
+// aero.h); a zero strength or coefficient switches that effect off.
+struct AeroParams {
+	double air_density_kg_m3 = 1.225;
+
+	// Rotor drag: in-plane force opposing motion, proportional to speed and to
+	// the summed rotor speed. N per (m/s) per (rad/s).
+	double rotor_drag_coeff = 0.0;
+	// Body drag: 0.5 * rho * area * |v| * v per body axis. Drag coefficient
+	// times area, m^2, for motion along body X (sideways), Y (vertical), Z (forward).
+	Vec3 body_drag_area_m2;
+
+	// Ground effect: thrust multiplier 1 / (1 - (R / 4z)^2) per rotor, z = height
+	// of the rotor above the ground along its axis, capped at `ground_effect_max`.
+	double ground_effect_strength = 1.0; // 0 = off, 1 = as computed
+	double ground_effect_max = 1.2; // measured near 1.2 at half a radius
+
+	// Prop wash: descending through its own wake, each rotor loses some thrust
+	// and that thrust fluctuates, independently per rotor.
+	double prop_wash_strength = 1.0; // overall slider, 0 = off
+	double prop_wash_mean_loss = 0.2; // mean thrust loss at the centre of the band, 0..1
+	double prop_wash_amplitude = 0.3; // RMS thrust fluctuation at the centre of the band, 0..1
+	double prop_wash_min_hz = 5.0; // fluctuation frequency band
+	double prop_wash_max_hz = 40.0;
+};
+
 // One measured thrust-stand point, used to check the motor fit.
 struct StandPoint {
 	bool present = false;
@@ -77,6 +109,7 @@ struct DroneParams {
 	// true: the full motor torque k_e*i reacts on the frame, so yaw includes the
 	// rotor acceleration term. false: only the aerodynamic torque k_torque*omega^2.
 	bool reaction_includes_rotor_accel = true;
+	AeroParams aero;
 	FcConfig fc; // flight-controller tune
 	StandPoint stand_point;
 };

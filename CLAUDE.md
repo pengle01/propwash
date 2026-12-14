@@ -58,7 +58,7 @@ per-platform library names).
 ## Layout
 
 - `src/core/` — engine-free sim: maths, rigid body + integrators, motor, battery, mixer,
-  force contributors, `QuadSim`, flight controller (rates, filters, PID), `FlightSim`
+  force contributors (`aero.*`: drag, ground effect, prop wash), `QuadSim`, flight controller (rates, filters, PID), `FlightSim`
   (controller + physics), fixed-step loop, preset loader. **No Godot includes here.**
 - `src/` — the Godot bridge (`SimCore` node): owns the fixed-step loop and interpolation.
 - `tests/` — unit tests for `src/core/` with a tiny built-in harness (no test dependency).
@@ -104,8 +104,8 @@ order follows Betaflight (1 rear right, 2 front right, 3 rear left, 4 front left
   gyro + D-term filters; Betaflight/Actual rate curves (RC rate, super rate, expo).
 - Modes: Acro (rate), Angle (tilt error × strength → rate setpoint), Horizon (rate plus a
   levelling pull that fades with stick deflection and tilt). No GPS modes.
-- Aerodynamics v1: linear + quadratic drag, ground effect, per-rotor prop wash
-  (uncorrelated thrust noise gated by descent rate).
+- Aerodynamics v1: linear + quadratic drag, thrust falling with airspeed, ground effect,
+  per-rotor prop wash (uncorrelated thrust noise gated by descent rate; strength slider).
 
 ## Code style
 
@@ -162,5 +162,14 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   the wizard once so a three-position switch is read). Tuning panel (F2) edits the preset
   live through `SimCore.apply_preset_json`; profiles save to `user://presets`. The tinywhoop
   preset is **all estimates** (no measured data) on the stock Betaflight tune.
-- Next: **M5 — aerodynamics (drag, ground effect, prop wash)**.
+- **M5 — aerodynamics:** implemented and verified on Linux by tests (90 core tests) and a
+  scripted dive; **not yet flown by hand**, Windows untested. Contributors in
+  `src/core/aero.*`: rotor drag (linear, scales with rotor speed) + body drag (quadratic,
+  per axis), ground effect (per rotor, capped at ×1.2), prop wash (per-rotor mean loss +
+  independent sum-of-sines noise, gated by descent / induced velocity). Thrust falls with
+  airspeed through the disc (in the motor model). All coefficients are **estimates** in the
+  presets' `aerodynamics` block; top speed comes out near 180 km/h (5-inch) and 55 km/h
+  (whoop). Tuning panel has an Aero tab with the prop-wash and ground-effect sliders. The
+  ground is still a flat plane; steady wind exists in the core but has no UI.
+- Next: **M6 — maps and modes (procedural environment, gate course, time trial)**.
 - License: MIT.

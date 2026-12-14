@@ -201,6 +201,9 @@ Dictionary SimCore::get_telemetry() const {
 	d["speed_m_s"] = propwash::length(s.body.velocity);
 	d["altitude_m"] = s.body.position.y;
 	d["on_ground"] = s.on_ground;
+	d["ground_effect_factor"] = s.aero.ground_effect_factor; // thrust multiplier, 1 = none
+	d["prop_wash_level"] = s.aero.prop_wash_level; // 0..1: how deep in its own wake
+	d["drag_n"] = propwash::length(s.aero.drag_force_world);
 	return d;
 }
 

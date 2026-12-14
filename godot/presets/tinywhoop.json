@@ -25,6 +25,8 @@
     "rotor_inertia_kg_m2": 3.0e-8,
     "k_thrust": 5.5830e-09,
     "k_torque": 2.9619e-11,
+    "prop_radius_m": 0.0155,
+    "prop_effective_pitch_m": 0.063,
     "max_current_a": 8,
     "active_braking": true,
     "reaction_includes_rotor_accel": true,
@@ -38,6 +40,19 @@
     "pack_resistance_ohm": 0.07,
     "ocv_soc": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
     "ocv_volts_per_cell": [3.27, 3.69, 3.73, 3.77, 3.80, 3.84, 3.87, 3.95, 4.02, 4.11, 4.20]
+  },
+  "aerodynamics": {
+    "notes": ["ESTIMATES, as everything else in this preset. Ducts are not modelled separately."],
+    "air_density_kg_m3": 1.225,
+    "rotor_drag_coeff": 1.5e-6,
+    "body_drag_area_m2": [0.002, 0.005, 0.002],
+    "ground_effect_strength": 1.0,
+    "ground_effect_max": 1.2,
+    "prop_wash_strength": 1.0,
+    "prop_wash_mean_loss": 0.2,
+    "prop_wash_amplitude": 0.2,
+    "prop_wash_min_hz": 5,
+    "prop_wash_max_hz": 40
   },
   "flight_controller": {
     "rates_type": "actual",

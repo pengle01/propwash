@@ -16,8 +16,10 @@ struct MotorOutput {
 
 // Advances `omega_rad_s` by `dt` and returns the loads at the new speed.
 //   duty: ESC command 0..1 (motor voltage = duty * bus voltage)
-//   axial_airspeed_m_s: air speed through the disc along the thrust axis.
-//     Reserved for the thrust-vs-airspeed model (M5); unused for now.
+//   axial_airspeed_m_s: speed of the rotor along its thrust axis through the
+//     air (+ = climbing). With `prop_effective_pitch_m` set, thrust falls
+//     linearly with it and the prop unloads; descent gives no bonus here
+//     (see the prop-wash contributor).
 //
 // DC model:  i = (duty*V - k_e*omega) / R,   J*omega_dot = k_e*i - k_torque*omega^2.
 // It is stepped with implicit Euler (a closed-form quadratic), so it is stable

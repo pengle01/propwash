@@ -16,6 +16,7 @@ const FC := "flight_controller/"
 
 # Tab -> rows. A row is [label, path, min, max, step] for a number,
 # ["axis", label, key, min, max, step] for a roll/pitch/yaw triple,
+# ["slider", label, path, min, max, step] for a slider with its value shown,
 # ["sci", label, path] for very small numbers typed as text,
 # ["bool", label, path], or ["head", text].
 const LAYOUT := {
@@ -80,6 +81,26 @@ const LAYOUT := {
 		["Motor output limit (0-1)", FC + "motor_output_limit", 0.3, 1.0, 0.01],
 		["Thrust linearisation (%)", FC + "thrust_linear", 0.0, 150.0, 1.0],
 		["Throttle boost", FC + "throttle_boost", 0.0, 100.0, 1.0],
+	],
+	"Aero": [
+		["head", "Prop wash (wobble in your own wake)"],
+		["slider", "Strength (0 = off)", "aerodynamics/prop_wash_strength", 0.0, 3.0, 0.05],
+		["Thrust fluctuation (0-1)", "aerodynamics/prop_wash_amplitude", 0.0, 1.0, 0.01],
+		["Mean thrust loss (0-1)", "aerodynamics/prop_wash_mean_loss", 0.0, 1.0, 0.01],
+		["Fluctuation from (Hz)", "aerodynamics/prop_wash_min_hz", 0.5, 200.0, 0.5],
+		["Fluctuation to (Hz)", "aerodynamics/prop_wash_max_hz", 0.5, 200.0, 0.5],
+		["head", "Ground effect"],
+		["slider", "Strength (0 = off)", "aerodynamics/ground_effect_strength", 0.0, 3.0, 0.05],
+		["Largest thrust gain (x)", "aerodynamics/ground_effect_max", 1.0, 3.0, 0.01],
+		["head", "Drag"],
+		["sci", "Rotor drag (N s/m per rad/s)", "aerodynamics/rotor_drag_coeff"],
+		["sci", "Body drag area, sideways (m2)", "aerodynamics/body_drag_area_m2/0"],
+		["sci", "Body drag area, vertical (m2)", "aerodynamics/body_drag_area_m2/1"],
+		["sci", "Body drag area, forward (m2)", "aerodynamics/body_drag_area_m2/2"],
+		["head", "Propeller"],
+		["Prop radius (m, 0 = off)", "motor/prop_radius_m", 0.0, 0.3, 0.0005],
+		["Effective pitch (m, 0 = off)", "motor/prop_effective_pitch_m", 0.0, 0.5, 0.001],
+		["Air density (kg/m3)", "aerodynamics/air_density_kg_m3", 0.5, 1.5, 0.005],
 	],
 	"Drone": [
 		["head", "Body"],
@@ -267,6 +288,23 @@ func _build_row(grid: GridContainer, row: Array) -> void:
 			grid.add_child(_label(row[1]))
 			for axis in 3:
 				grid.add_child(_spin(FC + row[2] + "/" + str(axis), row[3], row[4], row[5], 84.0))
+		"slider":
+			grid.add_child(_label(row[1]))
+			var slider := HSlider.new()
+			slider.min_value = row[3]
+			slider.max_value = row[4]
+			slider.step = row[5]
+			slider.custom_minimum_size = Vector2(110.0, 20.0)
+			slider.focus_mode = Control.FOCUS_NONE
+			var readout := _label("")
+			var slider_path: String = row[2]
+			slider.value_changed.connect(func(value: float) -> void:
+				readout.text = "%.2f" % value
+				_change(slider_path, value))
+			grid.add_child(slider)
+			grid.add_child(readout)
+			_fields.append({"path": slider_path, "control": slider, "kind": "slider", "readout": readout})
+			_fill(grid, 1)
 		"sci":
 			grid.add_child(_label(row[1]))
 			var edit := LineEdit.new()
@@ -345,6 +383,11 @@ func _show_values() -> void:
 				(control as SpinBox).editable = editable
 				if editable:
 					(control as SpinBox).set_value_no_signal(float(value))
+			"slider":
+				(control as HSlider).editable = editable
+				if editable:
+					(control as HSlider).set_value_no_signal(float(value))
+					(field["readout"] as Label).text = "%.2f" % float(value)
 			"sci":
 				(control as LineEdit).editable = editable
 				(control as LineEdit).text = String.num_scientific(float(value)) if editable else "n/a"

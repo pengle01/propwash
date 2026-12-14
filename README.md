@@ -79,6 +79,10 @@ radio's mode switch (Acro at one end, Horizon in the middle, Angle at the other 
 the drone's physical parameters while flying, switch between the 5-inch and tinywhoop
 presets, and save your own profiles.
 
+**Aerodynamics:** drag, ground effect and prop wash are modelled. Prop wash is the wobble
+you get when throttling up while sinking through your own wake; its strength is a slider on
+the **Aero** tab of the tuning panel (0 switches it off).
+
 ## Roadmap
 
 Built in verifiable milestones (full detail in `SPEC.md`):
