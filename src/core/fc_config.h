@@ -78,6 +78,13 @@ struct FcConfig {
 	double dterm_lpf2_hz = 150.0; // 0 = off
 	double yaw_lowpass_hz = 100.0; // on yaw P; 0 = off
 
+	// --- Self-levelling (Angle and Horizon modes; roll and pitch only) ---
+	double angle_limit_deg = 60.0; // Angle: tilt at full stick
+	double angle_strength = 50.0; // /10 = deg/s of correction per degree of tilt error
+	double horizon_strength = 75.0; // same scale; levelling pull with sticks centred
+	double horizon_limit_sticks = 75.0; // percent stick at which levelling has faded to nothing
+	double horizon_limit_deg = 135.0; // tilt at which levelling has faded to nothing
+
 	// --- Mixer and motor output ---
 	bool airmode = true;
 	double motor_idle = 0.055; // lowest command while armed, 0..1

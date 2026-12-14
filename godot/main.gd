@@ -5,7 +5,9 @@ extends Node3D
 # placeholder drone to the interpolated pose. The flight controller and all
 # physics live in the SimCore extension.
 
-const PRESET := "res://presets/five_inch.json"
+const MODE_NAMES: Array[String] = ["Acro", "Angle", "Horizon"]
+# Mode-switch position (0 = its Acro end, 1 = middle, 2 = far end) -> flight mode.
+const SWITCH_MODES: Array[int] = [0, 2, 1]
 const START := Vector3(0.0, 0.03, 0.0)
 
 # Keyboard "sticks": keys are on/off, so they push a virtual stick that moves
@@ -28,6 +30,10 @@ var mapper := StickMapper.new()
 var use_controller := true
 var arm_switch_was_on := false
 var setup_panel: InputSetupPanel
+var tuning_panel: TuningPanel
+var preset_path := ""
+var mode_switch_position := -1
+var drone_size := 1.0 # 1 = a 5-inch
 var fps_cap_index := 0
 var message := ""
 var message_time := 0.0
@@ -40,11 +46,9 @@ var camera_heading := Vector3(0.0, 0.0, -1.0)
 
 func _ready() -> void:
 	_build_world()
-	if not sim.load_preset(PRESET):
-		push_error("Could not load the drone preset.")
+	if not _load_preset(PresetLibrary.last_used()) and not _load_preset(PresetLibrary.DEFAULT_PRESET):
+		push_error("Could not load a drone preset.")
 		return
-	sim.reset(START)
-	_build_drone()
 	Input.joy_connection_changed.connect(func(_device: int, _connected: bool) -> void: _pick_controller())
 	_pick_controller()
 
@@ -57,6 +61,7 @@ func _process(delta: float) -> void:
 	var sticks := _read_sticks(delta)
 	sim.set_sticks(sticks[0], sticks[1], sticks[2], sticks[3])
 	_follow_arm_switch() # after the sticks, so the throttle check sees this frame's value
+	_follow_mode_switch()
 	sim.advance(delta)
 
 	drone.transform = sim.get_interpolated_transform()
@@ -127,6 +132,37 @@ func _pick_controller() -> void:
 		setup_panel.start_wizard()
 
 
+# The radio's mode switch sets the flight mode whenever it is moved.
+func _follow_mode_switch() -> void:
+	if not _controller_active() or setup_panel.visible:
+		return
+	var position := mapper.switch_position("mode")
+	if position < 0 or position == mode_switch_position:
+		return
+	mode_switch_position = position
+	_set_mode(SWITCH_MODES[position])
+
+
+func _set_mode(mode: int) -> void:
+	if mode != sim.flight_mode:
+		sim.flight_mode = mode
+		_say("%s mode." % MODE_NAMES[mode])
+
+
+# Loads a preset as a fresh craft on the start pad and rebuilds its model.
+func _load_preset(path: String) -> bool:
+	if not sim.load_preset(path):
+		_say("Could not load %s." % path)
+		return false
+	preset_path = path
+	PresetLibrary.remember(path)
+	throttle = 0.0
+	sim.reset(START)
+	_build_drone()
+	tuning_panel.refresh(path)
+	return true
+
+
 # A latching arm switch arms and disarms directly; a push button toggles.
 func _follow_arm_switch() -> void:
 	if not _controller_active() or setup_panel.visible:
@@ -158,7 +194,17 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if setup_panel.visible:
 		return
+	if key.keycode == KEY_F2:
+		if tuning_panel.visible:
+			tuning_panel.close()
+		else:
+			tuning_panel.open()
+		return
+	if get_viewport().gui_get_focus_owner() != null:
+		return # typing in the tuning panel
 	match key.keycode:
+		KEY_M:
+			_set_mode((sim.flight_mode + 1) % MODE_NAMES.size())
 		KEY_G:
 			use_controller = not use_controller
 			sim.set_armed(false)
@@ -213,7 +259,9 @@ func _update_camera(delta: float) -> void:
 	forward.y = 0.0
 	if forward.length() > 0.2:
 		camera_heading = camera_heading.lerp(forward.normalized(), minf(1.0, 4.0 * delta)).normalized()
-	var target := drone.global_position - camera_heading * 2.2 + Vector3(0.0, 0.8, 0.0)
+	# A small craft is followed from closer, so it stays visible.
+	var reach := clampf(drone_size, 0.3, 1.0)
+	var target := drone.global_position - camera_heading * 2.2 * reach + Vector3(0.0, 0.8 * reach, 0.0)
 	chase_camera.global_position = chase_camera.global_position.lerp(target, minf(1.0, 8.0 * delta))
 	if chase_camera.global_position.distance_to(drone.global_position) > 0.05:
 		chase_camera.look_at(drone.global_position, Vector3.UP)
@@ -226,11 +274,12 @@ func _update_hud(sticks: Array[float]) -> void:
 	var gyro: PackedFloat64Array = t["gyro_deg_s"]
 	var cap := FPS_CAPS[fps_cap_index]
 	var lines: Array[String] = [
-		"%s   Acro   %s" % [t["name"], "ARMED" if t["armed"] else "disarmed (Space to arm)"],
+		"%s   %s   %s" % [t["name"], MODE_NAMES[t["mode"]].to_upper(), "ARMED" if t["armed"] else "disarmed (Space to arm)"],
 		"sticks   throttle %3d%%   roll %+.2f   pitch %+.2f   yaw %+.2f%s" % [
 			roundi(sticks[0] * 100.0), sticks[1], sticks[2], sticks[3], "   (controller)" if _controller_active() else "   (keyboard)"],
 		"rate deg/s   roll %+5d / %+5d   pitch %+5d / %+5d   yaw %+5d / %+5d   (commanded / actual)" % [
 			roundi(setpoint[0]), roundi(gyro[0]), roundi(setpoint[1]), roundi(gyro[1]), roundi(setpoint[2]), roundi(gyro[2])],
+		"attitude   roll %+4d   pitch %+4d deg" % [roundi(t["roll_deg"]), roundi(t["pitch_deg"])],
 		"rpm %6d %6d %6d %6d   thrust %5.1f N  (weight %.1f N)" % [rpm[0], rpm[1], rpm[2], rpm[3], t["thrust_n"], t["weight_n"]],
 		"battery %5.2f V (%.2f V/cell)   %5.1f A   %3d%%" % [
 			t["bus_voltage_v"], t["bus_voltage_v"] / t["cells"], t["current_a"], roundi(t["soc"] * 100.0)],
@@ -240,7 +289,8 @@ func _update_hud(sticks: Array[float]) -> void:
 			roundi(Engine.get_frames_per_second()), "off" if cap == 0 else str(cap), t["steps_last_frame"]],
 		"",
 		"Space: arm/disarm   W/S: throttle   A/D: yaw   Arrows: pitch/roll   Alt: full stick   X: cut throttle",
-		"F1: controller setup   G: controller on/off   R: reset   C: camera   T: tick rate   F: fps cap   I: integrator   Esc: quit",
+		"M: flight mode   F2: tuning and presets   F1: controller setup   G: controller on/off",
+		"R: reset   C: camera   T: tick rate   F: fps cap   I: integrator   Esc: quit",
 	]
 	if message_time > 0.0:
 		lines.append("")
@@ -306,15 +356,28 @@ func _build_world() -> void:
 	setup_panel.hide()
 	layer.add_child(setup_panel)
 
+	tuning_panel = TuningPanel.new()
+	tuning_panel.setup(sim)
+	tuning_panel.hide()
+	tuning_panel.preset_selected.connect(func(path: String) -> void: _load_preset(path))
+	layer.add_child(tuning_panel)
+
 
 func _build_drone() -> void:
-	# Placeholder model, built from the preset's rotor positions.
+	# Placeholder model, built from the preset's rotor positions and scaled to
+	# the craft: `size` is 1 for a 5-inch (78 mm from centre to motor on each axis).
+	var fpv_view := fpv_camera != null and fpv_camera.current
+	if drone != null:
+		drone.queue_free()
 	drone = Node3D.new()
 	add_child(drone)
+	var rotors := sim.get_rotor_positions()
+	var size := rotors[0].length() / 0.11
+	drone_size = size
 
 	var body := MeshInstance3D.new()
 	var body_mesh := BoxMesh.new()
-	body_mesh.size = Vector3(0.05, 0.03, 0.12)
+	body_mesh.size = Vector3(0.05, 0.03, 0.12) * size
 	body.mesh = body_mesh
 	body.material_override = _material(Color(0.15, 0.15, 0.17))
 	drone.add_child(body)
@@ -322,32 +385,34 @@ func _build_drone() -> void:
 	# Red nose marker: the front is -Z.
 	var nose := MeshInstance3D.new()
 	var nose_mesh := BoxMesh.new()
-	nose_mesh.size = Vector3(0.03, 0.02, 0.03)
+	nose_mesh.size = Vector3(0.03, 0.02, 0.03) * size
 	nose.mesh = nose_mesh
 	nose.material_override = _material(Color(0.9, 0.1, 0.1))
-	nose.position = Vector3(0.0, 0.015, -0.07)
+	nose.position = Vector3(0.0, 0.015, -0.07) * size
 	drone.add_child(nose)
 
 	# FPV camera: fixed to the frame, tilted up as on a real quad.
 	fpv_camera = Camera3D.new()
-	fpv_camera.position = Vector3(0.0, 0.045, -0.1) # just ahead of the nose
+	fpv_camera.position = Vector3(0.0, 0.045, -0.1) * size # just ahead of the nose
 	fpv_camera.rotation_degrees.x = FPV_TILT_DEG
 	fpv_camera.fov = 110.0
-	fpv_camera.near = 0.02
+	fpv_camera.near = 0.01
 	drone.add_child(fpv_camera)
+	if fpv_view:
+		fpv_camera.make_current()
 
 	var prop_mesh := CylinderMesh.new()
-	prop_mesh.top_radius = 0.0635
-	prop_mesh.bottom_radius = 0.0635
-	prop_mesh.height = 0.004
+	prop_mesh.top_radius = 0.0635 * size
+	prop_mesh.bottom_radius = 0.0635 * size
+	prop_mesh.height = 0.004 * size
 	var prop_material := _material(Color(0.2, 0.6, 0.9, 0.6))
 	prop_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	var arm_material := _material(Color(0.1, 0.1, 0.1))
 
-	for rotor_position in sim.get_rotor_positions():
+	for rotor_position in rotors:
 		var arm := MeshInstance3D.new()
 		var arm_mesh := BoxMesh.new()
-		arm_mesh.size = Vector3(0.012, 0.006, rotor_position.length())
+		arm_mesh.size = Vector3(0.012 * size, 0.006 * size, rotor_position.length())
 		arm.mesh = arm_mesh
 		arm.material_override = arm_material
 		arm.position = rotor_position * 0.5
@@ -357,7 +422,7 @@ func _build_drone() -> void:
 		var prop := MeshInstance3D.new()
 		prop.mesh = prop_mesh
 		prop.material_override = prop_material
-		prop.position = rotor_position + Vector3(0.0, 0.02, 0.0)
+		prop.position = rotor_position + Vector3(0.0, 0.02, 0.0) * size
 		drone.add_child(prop)
 
 

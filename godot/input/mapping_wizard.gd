@@ -68,7 +68,7 @@ func prompt() -> String:
 		Step.ARM:
 			return "ARM: flip your arm switch ON (or press and release the arm button). Then press Next, or Skip."
 		Step.MODE:
-			return "MODE: move your flight-mode switch to its far position. Then press Next, or Skip."
+			return "MODE: move your flight-mode switch to every position and back, then leave it at the end you want for ACRO. Then press Next, or Skip. (Other end = Angle, middle = Horizon.)"
 	return ""
 
 
@@ -100,8 +100,12 @@ func next() -> String:
 			var error := _take_centres()
 			if not error.is_empty():
 				return error
-		Step.ARM, Step.MODE:
-			var error := _take_switch("arm" if step == Step.ARM else "mode")
+		Step.ARM:
+			var error := _take_switch("arm")
+			if not error.is_empty():
+				return error
+		Step.MODE:
+			var error := _take_mode_switch()
 			if not error.is_empty():
 				return error
 	_advance()
@@ -217,6 +221,39 @@ func _take_switch(name: String) -> String:
 	_switches[name] = {
 		"kind": "axis", "index": best, "threshold": 0.5 * (on_value + _baseline[best]),
 		"invert": on_value < _baseline[best], "toggle": false,
+	}
+	_used_axes.append(best)
+	return ""
+
+
+# The mode switch is moved through its whole range and left at the Acro end,
+# so both ends are known: "off" = where it rests now, "on" = the far end.
+func _take_mode_switch() -> String:
+	for button in StickMapper.BUTTON_COUNT:
+		if _buttons_seen[button]:
+			_switches["mode"] = {"kind": "button", "index": button, "threshold": 0.0, "invert": false, "toggle": false}
+			return ""
+	var best := -1
+	var best_travel := 0.0
+	for axis in StickMapper.AXIS_COUNT:
+		if axis in _used_axes:
+			continue
+		var travel := _high[axis] - _low[axis]
+		if travel > best_travel:
+			best_travel = travel
+			best = axis
+	if best < 0 or best_travel < MIN_SWITCH_TRAVEL:
+		return "Nothing detected. Move the switch to both ends, or press Skip."
+	var now := mapper.raw_axis(best)
+	var at_low := now < _low[best] + 0.25 * best_travel
+	var at_high := now > _high[best] - 0.25 * best_travel
+	if not at_low and not at_high:
+		return "Leave the switch at one end (the one you want for Acro), not in the middle."
+	var off := _low[best] if at_low else _high[best]
+	var on := _high[best] if at_low else _low[best]
+	_switches["mode"] = {
+		"kind": "axis", "index": best, "threshold": 0.5 * (off + on), "invert": on < off, "toggle": false,
+		"off": off, "on": on,
 	}
 	_used_axes.append(best)
 	return ""

@@ -72,6 +72,13 @@ Then open the Godot project in the editor to run.
 No radio? A gamepad works with a default Mode 2 layout (A arms), and the keyboard works
 for testing: Space arms, W/S throttle, A/D yaw, arrow keys pitch and roll.
 
+**Flight modes:** Acro, Angle (self-levelling) and Horizon. Press **M** to cycle, or use the
+radio's mode switch (Acro at one end, Horizon in the middle, Angle at the other end).
+
+**Tuning and presets:** press **F2** to change rates, PID gains, filters, mode settings and
+the drone's physical parameters while flying, switch between the 5-inch and tinywhoop
+presets, and save your own profiles.
+
 ## Roadmap
 
 Built in verifiable milestones (full detail in `SPEC.md`):

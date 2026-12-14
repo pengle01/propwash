@@ -64,10 +64,12 @@ per-platform library names).
 - `tests/` — unit tests for `src/core/` with a tiny built-in harness (no test dependency).
 - `tools/` — engine-free experiments (tick-rate comparison). `docs/` — their write-ups.
 - `godot/presets/*.json` — drone parameters and flight-controller tune (configurator
-  number scales). The game and the tests load the same files.
+  number scales): 5-inch and tinywhoop. The game and the tests load the same files.
+  `preset_library.gd` lists them plus saved profiles in `user://presets`.
 - `godot/input/` — `StickMapper` (raw controller axes/buttons → calibrated channels, saved
   per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
-- `godot/ui/input_setup.gd` — controller setup panel (F1). `godot/tests/` — GDScript tests.
+- `godot/ui/` — controller setup panel (F1) and live tuning panel (F2).
+  `godot/tests/` — GDScript tests.
 - `godot/main.gd` — test scene glue: controller/keyboard sticks, placeholder drone, HUD.
 
 Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands and
@@ -100,7 +102,8 @@ order follows Betaflight (1 rear right, 2 front right, 3 rear left, 4 front left
 - Quad-X mixer with saturation handling.
 - Flight controller: gyro → per-axis rate PID (P, I with anti-windup hook, D with lowpass);
   gyro + D-term filters; Betaflight/Actual rate curves (RC rate, super rate, expo).
-- Modes: Acro (rate), Angle (self-leveling), Horizon (blend). No GPS modes.
+- Modes: Acro (rate), Angle (tilt error × strength → rate setpoint), Horizon (rate plus a
+  levelling pull that fades with stick deflection and tilt). No GPS modes.
 - Aerodynamics v1: linear + quadratic drag, ground effect, per-rotor prop wash
   (uncorrelated thrust noise gated by descent rate).
 
@@ -147,12 +150,17 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   throttle curve. Known gap: the loop tolerates ~12× stock P/D before oscillating, far more
   than a real quad, because sensor/ESC delays and noise are not modelled.
 - **M3 — input:** controller mapping, wizard, calibration, deadband and per-device
-  persistence implemented. Linux: tests pass, and the wizard + a flight were run through
-  Godot's real input path with a virtual (uinput) copy of the Pocket; the owner has run the
-  wizard on a real RadioMaster Pocket (flight result not yet confirmed). Windows untested.
-  Godot quirks on Linux: the Pocket is treated as a gamepad, so axes arrive reordered
-  (throttle as a 0..1 trigger axis, channels 7–8 dropped), and an axis reads 0 until it
-  first moves — an unreported throttle is read as zero. A controller with no saved setup
-  opens the wizard automatically. The mode switch does nothing until M4.
-- Next: **M4 — Angle & Horizon + tuning UI + presets**.
+  persistence. Verified on Linux, including a flight by the owner with a real RadioMaster
+  Pocket. Windows untested. Godot quirks on Linux: the Pocket is treated as a gamepad, so
+  axes arrive reordered (throttle as a 0..1 trigger axis, channels 7–8 dropped), and an
+  axis reads 0 until it first moves — an unreported throttle is read as zero. A controller
+  with no saved setup opens the wizard automatically.
+- **M4 — Angle & Horizon + tuning UI + presets:** implemented and verified on Linux by
+  tests (77 core tests) and a scripted flight; **not yet flown by hand**, Windows untested.
+  Angle/Horizon use the sim's true attitude (no gyro/accelerometer estimator) and yaw stays
+  a body rate. Mode switch positions: Acro end / middle = Horizon / far end = Angle (rerun
+  the wizard once so a three-position switch is read). Tuning panel (F2) edits the preset
+  live through `SimCore.apply_preset_json`; profiles save to `user://presets`. The tinywhoop
+  preset is **all estimates** (no measured data) on the stock Betaflight tune.
+- Next: **M5 — aerodynamics (drag, ground effect, prop wash)**.
 - License: MIT.

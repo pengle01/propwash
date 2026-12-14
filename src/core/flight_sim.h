@@ -33,7 +33,7 @@ public:
 	void step(const RcInput &rc, double dt) {
 		const int n = sim.params().fc.steps_per_physics_step > 1 ? sim.params().fc.steps_per_physics_step : 1;
 		for (int i = 0; i < n; ++i) {
-			motor_commands = fc.update(rc, sim.state().body.angular_velocity, dt / n);
+			motor_commands = fc.update(rc, sim.state().body.angular_velocity, dt / n, sim.state().body.orientation);
 		}
 		sim.step(motor_commands, dt);
 	}

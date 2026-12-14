@@ -1,5 +1,7 @@
 #include "core/params_io.h"
 
+#include <cstdio>
+
 #include "core/json.h"
 
 namespace propwash {
@@ -84,6 +86,99 @@ struct Reader {
 		return true;
 	}
 };
+
+// The tune's settings by preset key, shared by the loader and the writer.
+struct AxisField {
+	const char *key;
+	Axis3 *value;
+};
+
+std::vector<AxisField> axis_fields(FcConfig &c) {
+	return {
+		{ "rc_rate", &c.rc_rate }, { "rate", &c.rate }, { "expo", &c.expo },
+		{ "p", &c.p }, { "i", &c.i }, { "d", &c.d }, { "d_min", &c.d_min }, { "f", &c.f },
+	};
+}
+
+struct NumberField {
+	const char *key;
+	double *value;
+};
+
+std::vector<NumberField> number_fields(FcConfig &c) {
+	return {
+		{ "rate_limit_deg_s", &c.rate_limit_deg_s },
+		{ "rx_rate_hz", &c.rx_rate_hz },
+		{ "rc_smoothing_auto_factor", &c.rc_smoothing_auto_factor },
+		{ "deadband", &c.deadband },
+		{ "d_min_gain", &c.d_min_gain },
+		{ "d_min_advance", &c.d_min_advance },
+		{ "pidsum_limit", &c.pidsum_limit },
+		{ "pidsum_limit_yaw", &c.pidsum_limit_yaw },
+		{ "iterm_relax_cutoff_hz", &c.iterm_relax_cutoff_hz },
+		{ "iterm_windup", &c.iterm_windup },
+		{ "iterm_limit", &c.iterm_limit },
+		{ "feedforward_smooth_factor", &c.feedforward_smooth_factor },
+		{ "feedforward_boost", &c.feedforward_boost },
+		{ "feedforward_max_rate_limit", &c.feedforward_max_rate_limit },
+		{ "anti_gravity_gain", &c.anti_gravity_gain },
+		{ "anti_gravity_cutoff_hz", &c.anti_gravity_cutoff_hz },
+		{ "anti_gravity_p_gain", &c.anti_gravity_p_gain },
+		{ "tpa_rate", &c.tpa_rate },
+		{ "tpa_breakpoint", &c.tpa_breakpoint },
+		{ "gyro_lpf1_min_hz", &c.gyro_lpf1_min_hz },
+		{ "gyro_lpf1_max_hz", &c.gyro_lpf1_max_hz },
+		{ "gyro_lpf1_expo", &c.gyro_lpf1_expo },
+		{ "gyro_lpf2_hz", &c.gyro_lpf2_hz },
+		{ "dterm_lpf1_min_hz", &c.dterm_lpf1_min_hz },
+		{ "dterm_lpf1_max_hz", &c.dterm_lpf1_max_hz },
+		{ "dterm_lpf1_expo", &c.dterm_lpf1_expo },
+		{ "dterm_lpf2_hz", &c.dterm_lpf2_hz },
+		{ "yaw_lowpass_hz", &c.yaw_lowpass_hz },
+		{ "angle_limit_deg", &c.angle_limit_deg },
+		{ "angle_strength", &c.angle_strength },
+		{ "horizon_strength", &c.horizon_strength },
+		{ "horizon_limit_sticks", &c.horizon_limit_sticks },
+		{ "horizon_limit_deg", &c.horizon_limit_deg },
+		{ "motor_idle", &c.motor_idle },
+		{ "motor_output_limit", &c.motor_output_limit },
+		{ "thrust_linear", &c.thrust_linear },
+		{ "throttle_boost", &c.throttle_boost },
+		{ "throttle_boost_cutoff_hz", &c.throttle_boost_cutoff_hz },
+	};
+}
+
+const char *const kRatesTypeNames[] = { "betaflight", "actual", "kiss", "raceflight", "quick" };
+
+std::string num(double value) {
+	char buffer[40];
+	std::snprintf(buffer, sizeof(buffer), "%.10g", value);
+	return buffer;
+}
+
+std::string quoted(const std::string &text) {
+	std::string out = "\"";
+	for (const char ch : text) {
+		if (ch == '"' || ch == '\\') {
+			out += '\\';
+			out += ch;
+		} else if (ch == '\n') {
+			out += "\\n";
+		} else if (static_cast<unsigned char>(ch) >= 0x20) {
+			out += ch;
+		}
+	}
+	return out + "\"";
+}
+
+template <typename List>
+std::string num_list(const List &values) {
+	std::string out = "[";
+	for (size_t i = 0; i < values.size(); ++i) {
+		out += (i ? ", " : "") + num(values[i]);
+	}
+	return out + "]";
+}
 
 } // namespace
 
@@ -233,59 +328,12 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 				r.fail("'rates_type' must be betaflight, actual, kiss, raceflight or quick");
 			}
 		}
-		struct AxisField {
-			const char *key;
-			Axis3 *value;
-		};
-		const AxisField axis_fields[] = {
-			{ "rc_rate", &c.rc_rate }, { "rate", &c.rate }, { "expo", &c.expo },
-			{ "p", &c.p }, { "i", &c.i }, { "d", &c.d }, { "d_min", &c.d_min }, { "f", &c.f },
-		};
-		for (const AxisField &field : axis_fields) {
+		for (const AxisField &field : axis_fields(c)) {
 			if (fc->find(field.key)) {
 				r.numbers(*fc, field.key, 3, field.value->data());
 			}
 		}
-		struct NumberField {
-			const char *key;
-			double *value;
-		};
-		const NumberField number_fields[] = {
-			{ "rate_limit_deg_s", &c.rate_limit_deg_s },
-			{ "rx_rate_hz", &c.rx_rate_hz },
-			{ "rc_smoothing_auto_factor", &c.rc_smoothing_auto_factor },
-			{ "deadband", &c.deadband },
-			{ "d_min_gain", &c.d_min_gain },
-			{ "d_min_advance", &c.d_min_advance },
-			{ "pidsum_limit", &c.pidsum_limit },
-			{ "pidsum_limit_yaw", &c.pidsum_limit_yaw },
-			{ "iterm_relax_cutoff_hz", &c.iterm_relax_cutoff_hz },
-			{ "iterm_windup", &c.iterm_windup },
-			{ "iterm_limit", &c.iterm_limit },
-			{ "feedforward_smooth_factor", &c.feedforward_smooth_factor },
-			{ "feedforward_boost", &c.feedforward_boost },
-			{ "feedforward_max_rate_limit", &c.feedforward_max_rate_limit },
-			{ "anti_gravity_gain", &c.anti_gravity_gain },
-			{ "anti_gravity_cutoff_hz", &c.anti_gravity_cutoff_hz },
-			{ "anti_gravity_p_gain", &c.anti_gravity_p_gain },
-			{ "tpa_rate", &c.tpa_rate },
-			{ "tpa_breakpoint", &c.tpa_breakpoint },
-			{ "gyro_lpf1_min_hz", &c.gyro_lpf1_min_hz },
-			{ "gyro_lpf1_max_hz", &c.gyro_lpf1_max_hz },
-			{ "gyro_lpf1_expo", &c.gyro_lpf1_expo },
-			{ "gyro_lpf2_hz", &c.gyro_lpf2_hz },
-			{ "dterm_lpf1_min_hz", &c.dterm_lpf1_min_hz },
-			{ "dterm_lpf1_max_hz", &c.dterm_lpf1_max_hz },
-			{ "dterm_lpf1_expo", &c.dterm_lpf1_expo },
-			{ "dterm_lpf2_hz", &c.dterm_lpf2_hz },
-			{ "yaw_lowpass_hz", &c.yaw_lowpass_hz },
-			{ "motor_idle", &c.motor_idle },
-			{ "motor_output_limit", &c.motor_output_limit },
-			{ "thrust_linear", &c.thrust_linear },
-			{ "throttle_boost", &c.throttle_boost },
-			{ "throttle_boost_cutoff_hz", &c.throttle_boost_cutoff_hz },
-		};
-		for (const NumberField &field : number_fields) {
+		for (const NumberField &field : number_fields(c)) {
 			*field.value = r.number_or(*fc, field.key, *field.value);
 		}
 		c.airmode = r.bool_or(*fc, "airmode", c.airmode);
@@ -300,6 +348,10 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 				r.fail("need 0 <= motor_idle < motor_output_limit <= 1");
 			} else if (c.tpa_breakpoint < 0.0 || c.tpa_breakpoint >= 1.0) {
 				r.fail("'tpa_breakpoint' must be in [0, 1)");
+			} else if (c.angle_limit_deg <= 0.0 || c.angle_limit_deg > 85.0) {
+				r.fail("'angle_limit_deg' must be in (0, 85]");
+			} else if (c.angle_strength < 0.0 || c.horizon_strength < 0.0 || c.horizon_limit_sticks < 0.0 || c.horizon_limit_deg < 0.0) {
+				r.fail("angle and horizon settings must not be negative");
 			} else if (c.rx_rate_hz < 0.0 || c.iterm_limit < 0.0 || c.pidsum_limit <= 0.0 || c.pidsum_limit_yaw <= 0.0) {
 				r.fail("flight_controller limits and rates must not be negative");
 			}
@@ -310,6 +362,9 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 	if (const JsonValue *reference = root.find("reference"); reference && reference->type == JsonValue::Type::Object) {
 		if (const JsonValue *stand = reference->find("stand_point"); stand && stand->type == JsonValue::Type::Object) {
 			p.stand_point.present = true;
+			if (const JsonValue *source = stand->find("source"); source && source->type == JsonValue::Type::String) {
+				p.stand_point.source = source->string;
+			}
 			p.stand_point.voltage_v = r.number(*stand, "voltage_v");
 			p.stand_point.current_a = r.number(*stand, "current_a");
 			p.stand_point.rpm = r.number(*stand, "rpm");
@@ -323,6 +378,84 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 	}
 	out = p;
 	return true;
+}
+
+std::string drone_params_to_json(const DroneParams &params) {
+	DroneParams p = params; // the field tables take non-const pointers
+	std::string o = "{\n";
+	o += "  \"name\": " + quoted(p.name) + ",\n";
+
+	o += "  \"body\": {\n";
+	o += "    \"mass_kg\": " + num(p.body.mass_kg) + ",\n";
+	const Mat3 &inertia = p.body.inertia_kg_m2;
+	bool diagonal = true;
+	for (int row = 0; row < 3; ++row) {
+		for (int col = 0; col < 3; ++col) {
+			diagonal = diagonal && (row == col || inertia.m[row][col] == 0.0);
+		}
+	}
+	if (diagonal) {
+		o += "    \"inertia_diag_kg_m2\": [" + num(inertia.m[0][0]) + ", " + num(inertia.m[1][1]) + ", " + num(inertia.m[2][2]) + "],\n";
+	} else {
+		o += "    \"inertia_kg_m2\": [";
+		for (int row = 0; row < 3; ++row) {
+			o += std::string(row ? ", " : "") + "[" + num(inertia.m[row][0]) + ", " + num(inertia.m[row][1]) + ", " + num(inertia.m[row][2]) + "]";
+		}
+		o += "],\n";
+	}
+	o += "    \"ground_clearance_m\": " + num(p.body.ground_clearance_m) + "\n  },\n";
+
+	o += "  \"rotors\": [\n";
+	for (int i = 0; i < kRotorCount; ++i) {
+		const RotorMount &rotor = p.rotors[static_cast<size_t>(i)];
+		o += "    { \"position_m\": [" + num(rotor.position.x) + ", " + num(rotor.position.y) + ", " + num(rotor.position.z) + "], \"spin\": " + num(rotor.spin) + " }";
+		o += i + 1 < kRotorCount ? ",\n" : "\n";
+	}
+	o += "  ],\n";
+
+	const MotorParams &m = p.motor;
+	o += "  \"motor\": {\n";
+	o += std::string("    \"model\": ") + (m.model == MotorModel::Lag ? "\"lag\"" : "\"dc\"") + ",\n";
+	o += "    \"kv_rpm_per_volt\": " + num(m.kv_rpm_per_volt) + ",\n";
+	o += "    \"resistance_ohm\": " + num(m.resistance_ohm) + ",\n";
+	o += "    \"rotor_inertia_kg_m2\": " + num(m.rotor_inertia_kg_m2) + ",\n";
+	o += "    \"k_thrust\": " + num(m.k_thrust) + ",\n";
+	o += "    \"k_torque\": " + num(m.k_torque) + ",\n";
+	o += "    \"max_current_a\": " + num(m.max_current_a) + ",\n";
+	o += std::string("    \"active_braking\": ") + (m.active_braking ? "true" : "false") + ",\n";
+	o += std::string("    \"reaction_includes_rotor_accel\": ") + (p.reaction_includes_rotor_accel ? "true" : "false") + ",\n";
+	o += "    \"lag_max_omega_rad_s\": " + num(m.lag_max_omega_rad_s) + ",\n";
+	o += "    \"lag_tau_up_s\": " + num(m.lag_tau_up_s) + ",\n";
+	o += "    \"lag_tau_down_s\": " + num(m.lag_tau_down_s) + "\n  },\n";
+
+	o += "  \"battery\": {\n";
+	o += "    \"cells\": " + num(p.battery.cells) + ",\n";
+	o += "    \"capacity_ah\": " + num(p.battery.capacity_ah) + ",\n";
+	o += "    \"pack_resistance_ohm\": " + num(p.battery.pack_resistance_ohm) + ",\n";
+	o += "    \"ocv_soc\": " + num_list(p.battery.ocv_soc) + ",\n";
+	o += "    \"ocv_volts_per_cell\": " + num_list(p.battery.ocv_volts_per_cell) + "\n  },\n";
+
+	o += "  \"flight_controller\": {\n";
+	o += std::string("    \"rates_type\": \"") + kRatesTypeNames[static_cast<int>(p.fc.rates_type)] + "\",\n";
+	for (const AxisField &field : axis_fields(p.fc)) {
+		o += std::string("    \"") + field.key + "\": " + num_list(*field.value) + ",\n";
+	}
+	for (const NumberField &field : number_fields(p.fc)) {
+		o += std::string("    \"") + field.key + "\": " + num(*field.value) + ",\n";
+	}
+	o += std::string("    \"airmode\": ") + (p.fc.airmode ? "true" : "false") + ",\n";
+	o += "    \"steps_per_physics_step\": " + num(p.fc.steps_per_physics_step) + "\n  }";
+
+	if (p.stand_point.present) {
+		o += ",\n  \"reference\": {\n    \"stand_point\": {\n";
+		o += "      \"source\": " + quoted(p.stand_point.source) + ",\n";
+		o += "      \"voltage_v\": " + num(p.stand_point.voltage_v) + ",\n";
+		o += "      \"current_a\": " + num(p.stand_point.current_a) + ",\n";
+		o += "      \"rpm\": " + num(p.stand_point.rpm) + ",\n";
+		o += "      \"thrust_n\": " + num(p.stand_point.thrust_n) + "\n    }\n  }";
+	}
+	o += "\n}\n";
+	return o;
 }
 
 } // namespace propwash

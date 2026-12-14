@@ -73,8 +73,10 @@ void FlightController::reset() {
 	const FcConfig config = config_;
 	const MixerTable mixer = mixer_;
 	const bool armed = armed_;
+	const FlightMode mode = mode_;
 	*this = FlightController(config, mixer);
 	armed_ = armed;
+	mode_ = mode;
 }
 
 double FlightController::max_rate_deg_s(int axis) const {
@@ -108,6 +110,9 @@ void FlightController::configure(double dt) {
 	for (int a = 0; a < 3; ++a) {
 		set(setpoint_smooth_[a], smoothing_hz);
 		set(feedforward_smooth_[a], smoothing_hz);
+		if (a < 2) {
+			set(stick_smooth_[a], smoothing_hz);
+		}
 		set(gyro_lpf2_[a], config_.gyro_lpf2_hz);
 		set(dterm_lpf2_[a], config_.dterm_lpf2_hz);
 		set(relax_lpf_[a], config_.iterm_relax_cutoff_hz);
@@ -130,6 +135,9 @@ void FlightController::process_rx_frame(const RcInput &rc) {
 				-config_.rate_limit_deg_s, config_.rate_limit_deg_s);
 		if (first_update_) {
 			prev_raw_setpoint_[a] = setpoint;
+		}
+		if (a < 2) {
+			raw_stick_[a] = x;
 		}
 
 		// Feedforward: how fast the stick is moving (deg/s^2), lightly smoothed,
@@ -156,7 +164,7 @@ void FlightController::process_rx_frame(const RcInput &rc) {
 	raw_throttle_ = std::clamp(rc.throttle, 0.0, 1.0);
 }
 
-std::array<double, kRotorCount> FlightController::update(const RcInput &rc, const Vec3 &body_rates_rad_s, double dt) {
+std::array<double, kRotorCount> FlightController::update(const RcInput &rc, const Vec3 &body_rates_rad_s, double dt, const Quat &orientation) {
 	if (dt != dt_) {
 		configure(dt);
 	}
@@ -174,7 +182,17 @@ std::array<double, kRotorCount> FlightController::update(const RcInput &rc, cons
 		-body_rates_rad_s.y * kRadToDeg, // nose right
 	};
 
+	// Attitude from the direction of "down" seen from the craft.
+	const Vec3 down = inverse_rotate(orientation, { 0.0, -1.0, 0.0 });
+	const double attitude_deg[2] = {
+		std::atan2(down.x, -down.y) * kRadToDeg, // roll, + = right side down
+		std::asin(std::clamp(down.z, -1.0, 1.0)) * kRadToDeg, // pitch, + = nose up
+	};
+	const double tilt_deg = std::acos(std::clamp(-down.y, -1.0, 1.0)) * kRadToDeg;
+
 	if (first_update_) {
+		stick_smooth_[0].reset(raw_stick_[0]);
+		stick_smooth_[1].reset(raw_stick_[1]);
 		throttle_smooth_.reset(raw_throttle_);
 		throttle_boost_lpf_.reset(raw_throttle_);
 		prev_throttle_ = raw_throttle_;
@@ -203,10 +221,29 @@ std::array<double, kRotorCount> FlightController::update(const RcInput &rc, cons
 	const double iterm_growth = windup_span > 0.0 ? std::clamp((1.0 - prev_mix_range_) / windup_span, 0.0, 1.0) : 1.0;
 	const bool stabilise = config_.airmode || throttle_in > 0.01;
 
+	// Horizon: the levelling pull fades with stick deflection and with tilt,
+	// so a centred stick levels the craft and a full stick flips it.
+	const double sticks[2] = { stick_smooth_[0].apply(raw_stick_[0]), stick_smooth_[1].apply(raw_stick_[1]) };
+	double horizon_gain = 0.0;
+	if (mode_ == FlightMode::Horizon) {
+		const double deflection = std::max(std::fabs(sticks[0]), std::fabs(sticks[1]));
+		const double stick_fade = config_.horizon_limit_sticks > 0.0 ? std::max(0.0, 1.0 - deflection * 100.0 / config_.horizon_limit_sticks) : 0.0;
+		const double tilt_fade = config_.horizon_limit_deg > 0.0 ? std::max(0.0, 1.0 - tilt_deg / config_.horizon_limit_deg) : 0.0;
+		horizon_gain = config_.horizon_strength / 10.0 * stick_fade * tilt_fade;
+	}
+
 	Axis3 sum{};
 	for (int a = 0; a < 3; ++a) {
-		const double setpoint = setpoint_smooth_[a].apply(raw_setpoint_[a]);
-		const double feedforward = feedforward_smooth_[a].apply(raw_feedforward_[a]);
+		double setpoint = setpoint_smooth_[a].apply(raw_setpoint_[a]);
+		double feedforward = feedforward_smooth_[a].apply(raw_feedforward_[a]);
+		if (a < 2 && mode_ == FlightMode::Angle) {
+			// Outer loop: tilt error -> rate setpoint. The stick sets the angle.
+			const double target_deg = sticks[a] * config_.angle_limit_deg;
+			setpoint = std::clamp(config_.angle_strength / 10.0 * (target_deg - attitude_deg[a]), -config_.rate_limit_deg_s, config_.rate_limit_deg_s);
+			feedforward = 0.0;
+		} else if (a < 2 && mode_ == FlightMode::Horizon) {
+			setpoint = std::clamp(setpoint - horizon_gain * attitude_deg[a], -config_.rate_limit_deg_s, config_.rate_limit_deg_s);
+		}
 
 		// Gyro: static lowpass, then the throttle-following one.
 		gyro_lpf1_[a].k = gyro_k;
@@ -307,6 +344,9 @@ std::array<double, kRotorCount> FlightController::update(const RcInput &rc, cons
 
 	telemetry_.throttle = throttle;
 	telemetry_.mix_range = mix_range;
+	telemetry_.roll_deg = attitude_deg[0];
+	telemetry_.pitch_deg = attitude_deg[1];
+	telemetry_.tilt_deg = tilt_deg;
 	first_update_ = false;
 	return motors;
 }

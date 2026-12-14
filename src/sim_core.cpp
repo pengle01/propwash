@@ -25,6 +25,10 @@ Vector3 to_godot(const propwash::Vec3 &v) {
 void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("load_preset", "path"), &SimCore::load_preset);
 	ClassDB::bind_method(D_METHOD("is_loaded"), &SimCore::is_loaded);
+	ClassDB::bind_method(D_METHOD("get_preset_json"), &SimCore::get_preset_json);
+	ClassDB::bind_method(D_METHOD("apply_preset_json", "json_text", "keep_state"), &SimCore::apply_preset_json);
+	ClassDB::bind_method(D_METHOD("set_flight_mode", "mode"), &SimCore::set_flight_mode);
+	ClassDB::bind_method(D_METHOD("get_flight_mode"), &SimCore::get_flight_mode);
 	ClassDB::bind_method(D_METHOD("reset", "position"), &SimCore::reset);
 	ClassDB::bind_method(D_METHOD("set_sticks", "throttle", "roll", "pitch", "yaw"), &SimCore::set_sticks);
 	ClassDB::bind_method(D_METHOD("set_armed", "armed"), &SimCore::set_armed);
@@ -43,6 +47,7 @@ void SimCore::_bind_methods() {
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tick_rate_hz", PROPERTY_HINT_RANGE, "250,2000,1,or_greater"), "set_tick_rate_hz", "get_tick_rate_hz");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "integrator", PROPERTY_HINT_ENUM, "Semi-implicit Euler,RK4"), "set_integrator", "get_integrator");
+	ADD_PROPERTY(PropertyInfo(Variant::INT, "flight_mode", PROPERTY_HINT_ENUM, "Acro,Angle,Horizon"), "set_flight_mode", "get_flight_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ground_enabled"), "set_ground_enabled", "is_ground_enabled");
 }
 
@@ -55,20 +60,42 @@ bool SimCore::load_preset(const String &path) {
 		UtilityFunctions::push_error("[Propwash] preset not found: ", path);
 		return false;
 	}
-	const String text = FileAccess::get_file_as_string(path);
-	propwash::DroneParams params;
-	std::string error;
-	if (!propwash::load_drone_params(std::string(text.utf8().get_data()), params, error)) {
-		UtilityFunctions::push_error("[Propwash] preset ", path, " is invalid: ", String::utf8(error.c_str()));
+	const String error = apply_preset_json(FileAccess::get_file_as_string(path), false);
+	if (!error.is_empty()) {
+		UtilityFunctions::push_error("[Propwash] preset ", path, " is invalid: ", error);
 		return false;
 	}
+	return true;
+}
 
+String SimCore::get_preset_json() const {
+	return craft_ ? String::utf8(propwash::drone_params_to_json(craft_->sim.params()).c_str()) : String();
+}
+
+String SimCore::apply_preset_json(const String &json_text, bool keep_state) {
+	propwash::DroneParams params;
+	std::string error;
+	if (!propwash::load_drone_params(std::string(json_text.utf8().get_data()), params, error)) {
+		return String::utf8(error.c_str());
+	}
+	if (keep_state && craft_) {
+		craft_->set_params(params);
+		return String();
+	}
 	const propwash::Vec3 position = craft_ ? current_.position : propwash::Vec3{};
 	craft_ = std::make_unique<propwash::FlightSim>(params);
 	craft_->sim.integrator = integrator_;
 	craft_->sim.ground_enabled = ground_enabled_;
+	craft_->fc.set_mode(mode_);
 	reset(to_godot(position));
-	return true;
+	return String();
+}
+
+void SimCore::set_flight_mode(int mode) {
+	mode_ = mode == 1 ? propwash::FlightMode::Angle : (mode == 2 ? propwash::FlightMode::Horizon : propwash::FlightMode::Acro);
+	if (craft_) {
+		craft_->fc.set_mode(mode_);
+	}
 }
 
 void SimCore::reset(const Vector3 &position) {
@@ -141,6 +168,7 @@ Dictionary SimCore::get_telemetry() const {
 	PackedFloat64Array commands;
 	PackedFloat64Array setpoint;
 	PackedFloat64Array gyro;
+	PackedFloat64Array max_rate;
 	double thrust = 0.0;
 	for (int i = 0; i < propwash::kRotorCount; ++i) {
 		rpm.push_back(s.rotor_omega_rad_s[i] * 60.0 / kTwoPi);
@@ -150,6 +178,7 @@ Dictionary SimCore::get_telemetry() const {
 	for (int axis = 0; axis < 3; ++axis) {
 		setpoint.push_back(fc.setpoint_deg_s[axis]);
 		gyro.push_back(fc.gyro_deg_s[axis]);
+		max_rate.push_back(craft_->fc.max_rate_deg_s(axis));
 	}
 	d["name"] = String::utf8(params.name.c_str());
 	d["time_s"] = s.time_s;
@@ -159,6 +188,10 @@ Dictionary SimCore::get_telemetry() const {
 	// Roll, pitch, yaw in deg/s: + = roll right, nose up, nose right.
 	d["setpoint_deg_s"] = setpoint;
 	d["gyro_deg_s"] = gyro;
+	d["max_rate_deg_s"] = max_rate; // at full stick
+	d["mode"] = static_cast<int>(mode_);
+	d["roll_deg"] = fc.roll_deg; // + = right side down
+	d["pitch_deg"] = fc.pitch_deg; // + = nose up
 	d["thrust_n"] = thrust;
 	d["weight_n"] = params.body.mass_kg * craft_->sim.gravity_m_s2;
 	d["bus_voltage_v"] = s.battery.bus_voltage_v;

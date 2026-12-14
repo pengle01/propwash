@@ -23,6 +23,8 @@ var sticks := {}
 # switch name -> { kind: "none" | "button" | "axis", index: int, threshold: float,
 #                  invert: bool, toggle: bool }
 # toggle = a momentary button that flips the state on each press.
+# An axis switch set up by the wizard also has "off" and "on": the raw values
+# at its two ends, which is what lets a three-position switch be read.
 var switches := {}
 
 # Axes that have reported a value. A controller reports nothing for an axis
@@ -119,6 +121,24 @@ func switch_on(name: String) -> bool:
 		"axis":
 			return (raw_axis(s["index"]) > s["threshold"]) != s["invert"]
 	return false
+
+
+# Position of a two- or three-position switch: 0 = the "off" end, 1 = middle,
+# 2 = the "on" end. -1 = not mapped, or the controller has not reported it yet.
+func switch_position(name: String) -> int:
+	var s: Dictionary = switches[name]
+	match s["kind"]:
+		"button":
+			return 2 if raw_button(s["index"]) else 0
+		"axis":
+			var raw := raw_axis(s["index"])
+			if not _axis_seen.has(int(s["index"])):
+				return -1
+			if s.has("off") and s.has("on") and absf(s["on"] - s["off"]) > 0.01:
+				var t: float = (raw - s["off"]) / (s["on"] - s["off"])
+				return 0 if t < 0.25 else (1 if t < 0.75 else 2)
+			return 2 if switch_on(name) else 0
+	return -1
 
 
 # Endpoint + centre calibration for a self-centring axis. The two halves are

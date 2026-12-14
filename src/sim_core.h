@@ -34,6 +34,19 @@ public:
 	bool load_preset(const String &path);
 	bool is_loaded() const { return craft_ != nullptr; }
 
+	// The current drone parameters and tune as preset JSON, every setting
+	// written out. The tuning UI edits this and hands it back.
+	String get_preset_json() const;
+
+	// Applies preset JSON. keep_state = true changes the parameters of the
+	// craft in flight (live tuning); false builds a fresh craft at rest.
+	// Returns "" on success, or what is wrong; nothing changes on an error.
+	String apply_preset_json(const String &json_text, bool keep_state);
+
+	// 0 = Acro, 1 = Angle, 2 = Horizon. Can change in flight.
+	void set_flight_mode(int mode);
+	int get_flight_mode() const { return static_cast<int>(mode_); }
+
 	// Put the craft at rest at `position`, disarmed, with a full battery.
 	void reset(const Vector3 &position);
 
@@ -75,6 +88,7 @@ private:
 	propwash::RigidBodyState current_;
 	propwash::Integrator integrator_ = propwash::Integrator::SemiImplicitEuler;
 	bool ground_enabled_ = true;
+	propwash::FlightMode mode_ = propwash::FlightMode::Acro;
 	propwash::RcInput sticks_;
 	int steps_last_frame_ = 0;
 };

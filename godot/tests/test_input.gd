@@ -137,7 +137,9 @@ func test_wizard_maps_a_radio() -> void:
 
 	axes[4] = 1.0
 	check(wizard.next().is_empty(), "arm step")
-	axes[5] = 1.0
+	sweep(wizard, 5, [1.0, 0.0])
+	check(not wizard.next().is_empty(), "mode step refuses a switch left in the middle")
+	sweep(wizard, 5, [1.0, -1.0]) # every position, back to the Acro end
 	check(wizard.next().is_empty(), "mode step")
 	check(not wizard.is_running(), "wizard finished")
 
@@ -148,6 +150,21 @@ func test_wizard_maps_a_radio() -> void:
 	check(mapper.sticks["pitch"]["invert"], "pitch direction detected")
 	check(mapper.switches["arm"]["kind"] == "axis" and mapper.switches["arm"]["index"] == 4, "arm switch found")
 	check(mapper.switches["mode"]["index"] == 5, "mode switch found")
+	check(mapper.switch_position("mode") == 0, "mode switch at its Acro end")
+	axes[5] = 0.0
+	check(mapper.switch_position("mode") == 1, "mode switch in the middle")
+	axes[5] = 1.0
+	check(mapper.switch_position("mode") == 2, "mode switch at the far end")
+	check(mapper.switch_position("arm") == 2, "a two-position switch that is on reads 2")
+	# An old saved setup has no ends for the mode switch: it reads as two positions.
+	var old := fake_mapper()
+	old.switches["mode"] = {"kind": "axis", "index": 5, "threshold": 0.5, "invert": false, "toggle": false}
+	check(old.switch_position("mode") == -1, "unreported switch is unknown")
+	axes[5] = 0.2
+	check(old.switch_position("mode") == 0, "old setup, below threshold")
+	axes[5] = 1.0
+	check(old.switch_position("mode") == 2, "old setup, above threshold")
+	axes[5] = 1.0
 
 	# Fly it: every stick reaches exactly its ends and rests at zero.
 	mapper.deadband = 0.0

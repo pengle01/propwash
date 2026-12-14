@@ -61,6 +61,7 @@ struct BodyParams {
 // One measured thrust-stand point, used to check the motor fit.
 struct StandPoint {
 	bool present = false;
+	std::string source; // where the numbers came from
 	double voltage_v = 0.0;
 	double current_a = 0.0;
 	double rpm = 0.0;

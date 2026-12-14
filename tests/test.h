@@ -33,6 +33,9 @@ struct Registrar {
 // The 5-inch preset, loaded once by main() from the same file the game uses.
 propwash::DroneParams &preset();
 
+// Another preset from the same folder, e.g. "tinywhoop.json". Loaded on first use.
+const propwash::DroneParams &preset_file(const std::string &file_name);
+
 } // namespace test
 
 #define TEST(name) \

@@ -1,8 +1,9 @@
 #pragma once
 
-// Rate-mode (Acro) flight controller: sticks -> rate setpoints -> per-axis PID
-// on the gyro -> mixer -> motor commands. It models the structure and number
-// scales of Betaflight 4.5 so real tunes transfer.
+// Flight controller: sticks -> rate setpoints -> per-axis PID on the gyro ->
+// mixer -> motor commands. It models the structure and number scales of
+// Betaflight 4.5 so real tunes transfer. Angle and Horizon modes add an outer
+// loop that turns tilt error into the rate setpoint for roll and pitch.
 //
 // Licence note: Betaflight is GPL-3.0 and this project is MIT. This code is
 // written from the documented behaviour and formulas only. Never copy,
@@ -29,6 +30,12 @@ struct RcInput {
 	double yaw = 0.0; // -1..1, + = stick right (nose right)
 };
 
+enum class FlightMode {
+	Acro, // sticks command rotation rate
+	Angle, // sticks command tilt angle; levels when centred
+	Horizon, // levels when the sticks are centred, rate (flips) at large stick
+};
+
 // Per-axis values from the last update, for the HUD, tests and logging.
 struct FcTelemetry {
 	Axis3 setpoint_deg_s{};
@@ -37,6 +44,9 @@ struct FcTelemetry {
 	Axis3 pid_sum{}; // after the limit; 1000 = full motor range
 	double throttle = 0.0; // after smoothing and boost
 	double mix_range = 0.0;
+	double roll_deg = 0.0; // + = right side down, -180..180
+	double pitch_deg = 0.0; // + = nose up, -90..90
+	double tilt_deg = 0.0; // angle between the craft's up axis and vertical, 0..180
 };
 
 class FlightController {
@@ -53,9 +63,15 @@ public:
 	bool set_armed(bool armed, const RcInput &rc);
 	bool armed() const { return armed_; }
 
+	// Takes effect on the next update; can be changed in flight.
+	void set_mode(FlightMode mode) { mode_ = mode; }
+	FlightMode mode() const { return mode_; }
+
 	// One controller step of fixed length `dt`. `body_rates_rad_s` is the
-	// gyro: body angular velocity in the core's axes. Returns motor commands 0..1.
-	std::array<double, kRotorCount> update(const RcInput &rc, const Vec3 &body_rates_rad_s, double dt);
+	// gyro: body angular velocity in the core's axes. `orientation` (body to
+	// world) is the attitude; the sim passes the true one, standing in for a
+	// real controller's gyro + accelerometer estimate. Returns motor commands 0..1.
+	std::array<double, kRotorCount> update(const RcInput &rc, const Vec3 &body_rates_rad_s, double dt, const Quat &orientation = Quat{});
 
 	const FcTelemetry &telemetry() const { return telemetry_; }
 
@@ -73,6 +89,7 @@ private:
 	FcConfig config_;
 	MixerTable mixer_;
 	bool armed_ = false;
+	FlightMode mode_ = FlightMode::Acro;
 
 	double dt_ = 0.0; // step the filters are configured for; 0 = not yet
 	double rate_hz_ = 0.0;
@@ -88,6 +105,8 @@ private:
 	Axis3 ff_accel_{};
 	Axis3 raw_feedforward_{};
 	double raw_throttle_ = 0.0;
+	std::array<double, 2> raw_stick_{}; // roll, pitch after the deadband, -1..1
+	std::array<Pt3, 2> stick_smooth_;
 	std::array<Pt3, 3> setpoint_smooth_;
 	std::array<Pt3, 3> feedforward_smooth_;
 	Pt3 throttle_smooth_;

@@ -1,0 +1,65 @@
+{
+  "name": "Tinywhoop 65 mm",
+  "notes": [
+    "SI units and conventions as in five_inch.json.",
+    "EVERYTHING HERE IS AN ESTIMATE for a generic 65 mm 1S brushless whoop (0802 motors, 31 mm props);",
+    "nothing is measured. The motor constants are made consistent with the assumed operating point under",
+    "'reference' using the same formulas as the 5-inch preset. The tune is the Betaflight 4.5 default.",
+    "Replace with thrust-stand and weight measurements from a real whoop before trusting the feel."
+  ],
+  "body": {
+    "mass_kg": 0.027,
+    "inertia_diag_kg_m2": [1.1e-5, 2.0e-5, 1.1e-5],
+    "ground_clearance_m": 0.015
+  },
+  "rotors": [
+    { "position_m": [0.023, 0.0, 0.023], "spin": -1 },
+    { "position_m": [0.023, 0.0, -0.023], "spin": 1 },
+    { "position_m": [-0.023, 0.0, 0.023], "spin": 1 },
+    { "position_m": [-0.023, 0.0, -0.023], "spin": -1 }
+  ],
+  "motor": {
+    "model": "dc",
+    "kv_rpm_per_volt": 27000,
+    "resistance_ohm": 0.3128,
+    "rotor_inertia_kg_m2": 3.0e-8,
+    "k_thrust": 5.5830e-09,
+    "k_torque": 2.9619e-11,
+    "max_current_a": 8,
+    "active_braking": true,
+    "reaction_includes_rotor_accel": true,
+    "lag_max_omega_rad_s": 7000,
+    "lag_tau_up_s": 0.03,
+    "lag_tau_down_s": 0.03
+  },
+  "battery": {
+    "cells": 1,
+    "capacity_ah": 0.3,
+    "pack_resistance_ohm": 0.07,
+    "ocv_soc": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
+    "ocv_volts_per_cell": [3.27, 3.69, 3.73, 3.77, 3.80, 3.84, 3.87, 3.95, 4.02, 4.11, 4.20]
+  },
+  "flight_controller": {
+    "rates_type": "actual",
+    "rc_rate": [7, 7, 7],
+    "rate": [67, 67, 67],
+    "expo": [0, 0, 0],
+    "rx_rate_hz": 250,
+    "p": [45, 47, 45],
+    "i": [80, 84, 80],
+    "d": [40, 46, 0],
+    "d_min": [30, 34, 0],
+    "f": [120, 125, 120],
+    "airmode": true,
+    "motor_idle": 0.055
+  },
+  "reference": {
+    "stand_point": {
+      "source": "ASSUMED, not measured: 0802 27000 KV motor, 31 mm 3-blade prop, 1S under load, 100% throttle",
+      "voltage_v": 4.0,
+      "current_a": 4.5,
+      "rpm": 70000,
+      "thrust_n": 0.30
+    }
+  }
+}
