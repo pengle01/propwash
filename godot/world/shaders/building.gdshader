@@ -37,6 +37,15 @@ void fragment() {
 		color = mix(color * (0.92 + 0.08 * hash(floor(vec2(along, local_metres.y) * 0.8))), glass, window);
 		roughness = mix(0.9, 0.12, window);
 		metallic = window * 0.4;
+		// A door with a pale frame in the middle of the front wall.
+		if (local_normal.z > 0.5) {
+			float frame = step(abs(local_metres.x), 0.85) * step(local_metres.y, 2.45);
+			float door = step(abs(local_metres.x), 0.7) * step(local_metres.y, 2.3);
+			color = mix(color, vec3(0.85, 0.84, 0.8), frame);
+			color = mix(color, vec3(0.22, 0.13, 0.08), door);
+			roughness = mix(roughness, 0.7, frame);
+			metallic *= 1.0 - frame;
+		}
 		// A darker band at the foot of the wall.
 		color *= mix(0.75, 1.0, smoothstep(0.3, 0.6, local_metres.y));
 	}

@@ -31,6 +31,9 @@ void fragment() {
 	float near = 1.0 - smoothstep(15.0, 70.0, length(VERTEX));
 	color *= mix(1.0, 0.72 + 0.56 * fine, near);
 
+	// Soft, still cloud shadows drifting across the field.
+	color *= 1.0 - 0.22 * smoothstep(0.5, 0.72, texture(noise, p * 0.0017 + vec2(0.13, 0.57)).r);
+
 	ALBEDO = color;
 	ROUGHNESS = 0.95;
 	NORMAL_MAP = texture(bumps, p * 0.21).rgb;
