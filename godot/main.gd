@@ -2,7 +2,7 @@ extends Node3D
 
 # Main scene: glue only. Reads the transmitter (or a gamepad, or the keyboard)
 # as sticks, hands them and the frame time to the C++ sim, and moves a
-# placeholder drone to the interpolated pose. It also runs the game around the
+# drone model to the interpolated pose. It also runs the game around the
 # flight: the map, the gate course and its timer, crashes, and the displays.
 # The flight controller and all physics live in the SimCore extension.
 
@@ -41,7 +41,9 @@ var drone_size := 1.0 # 1 = a 5-inch
 var fps_cap_index := 0
 var message := ""
 var message_time := 0.0
-var drone: Node3D
+var drone: DroneModel
+var lighting := {} # sun and environment, from WorldBuilder.build_environment
+var graphics_quality := 1 # 0 low, 1 medium, 2 high
 var chase_camera: Camera3D
 var fpv_camera: Camera3D
 var hud: Label
@@ -85,10 +87,11 @@ func _process(delta: float) -> void:
 	sim.advance(delta)
 
 	drone.transform = sim.get_interpolated_transform()
+	var telemetry: Dictionary = sim.get_telemetry()
+	drone.spin(telemetry["rpm"], delta)
 	_follow_flight(delta)
 	_update_camera(delta)
 	message_time = maxf(0.0, message_time - delta)
-	var telemetry: Dictionary = sim.get_telemetry()
 	osd.show_flight(telemetry, MODE_NAMES[telemetry["mode"]], _hint(telemetry))
 	osd.show_race(timer if time_trial else null)
 	if hud.visible:
@@ -264,6 +267,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if get_viewport().gui_get_focus_owner() != null:
 		return # typing in a panel
 	match key.keycode:
+		KEY_F4:
+			_apply_graphics((graphics_quality + 1) % 3)
+			_say("Graphics: %s." % WorldBuilder.QUALITY_NAMES[graphics_quality])
 		KEY_H:
 			hud.visible = not hud.visible
 		KEY_N:
@@ -342,6 +348,17 @@ func _build_map() -> void:
 	timer.forget_bests()
 	_load_best_times()
 	_show_gate_progress()
+	WorldBuilder.apply_quality(lighting, get_viewport(), graphics_quality)
+
+
+# 0 low, 1 medium, 2 high; remembered between sessions.
+func _apply_graphics(quality: int) -> void:
+	graphics_quality = clampi(quality, 0, 2)
+	WorldBuilder.apply_quality(lighting, get_viewport(), graphics_quality)
+	var file := ConfigFile.new()
+	file.load(SETTINGS_PATH)
+	file.set_value("graphics", "quality", graphics_quality)
+	file.save(SETTINGS_PATH)
 
 
 func _show_gate_progress() -> void:
@@ -415,6 +432,7 @@ func _load_map_settings() -> void:
 	course_seed = int(file.get_value("map", "seed", 1))
 	gate_count = clampi(int(file.get_value("map", "gates", 8)), 3, 40)
 	laps = clampi(int(file.get_value("map", "laps", 3)), 1, 20)
+	graphics_quality = clampi(int(file.get_value("graphics", "quality", 1)), 0, 2)
 
 
 func _save_map_settings() -> void:
@@ -482,33 +500,20 @@ func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 		"Space: arm/disarm   W/S: throttle   A/D: yaw   Arrows: pitch/roll   Alt: full stick   X: cut throttle",
 		"M: flight mode   F3: map and game mode   F2: tuning and presets   F1: controller setup",
 		"R: restart   N: new random map   C: camera   G: controller on/off   H: hide this",
-		"T: tick rate   F: fps cap   I: integrator   Esc: quit",
+		"T: tick rate   F: fps cap   F4: graphics quality (%s)   I: integrator   Esc: quit" % WorldBuilder.QUALITY_NAMES[graphics_quality],
 		"map seed %d%s" % [course_seed, "   %d gates, %d laps" % [gate_count, laps] if time_trial else "   free fly"],
 	]
 	hud.text = "\n".join(lines)
 
 
 func _build_world() -> void:
-	var sun := DirectionalLight3D.new()
-	sun.rotation_degrees = Vector3(-50.0, 35.0, 0.0)
-	sun.shadow_enabled = true
-	add_child(sun)
-
-	var sky_material := ProceduralSkyMaterial.new()
-	var sky := Sky.new()
-	sky.sky_material = sky_material
-	var environment := Environment.new()
-	environment.background_mode = Environment.BG_SKY
-	environment.sky = sky
-	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
-	var world_environment := WorldEnvironment.new()
-	world_environment.environment = environment
-	add_child(world_environment)
+	lighting = WorldBuilder.build_environment(self)
 
 	chase_camera = Camera3D.new()
 	chase_camera.position = START + Vector3(0.0, 0.8, 2.2)
 	chase_camera.fov = 80.0
 	chase_camera.near = 0.02
+	chase_camera.far = 4000.0
 	add_child(chase_camera)
 	chase_camera.make_current()
 
@@ -543,66 +548,28 @@ func _build_world() -> void:
 
 
 func _build_drone() -> void:
-	# Placeholder model, built from the preset's rotor positions and scaled to
-	# the craft: `size` is 1 for a 5-inch (78 mm from centre to motor on each axis).
 	var fpv_view := fpv_camera != null and fpv_camera.current
 	if drone != null:
 		drone.queue_free()
-	drone = Node3D.new()
+	var preset: Dictionary = JSON.parse_string(sim.get_preset_json())
+	var spins: Array[float] = []
+	for rotor in preset["rotors"]:
+		spins.append(float(rotor["spin"]))
+	drone = DroneModel.new()
 	add_child(drone)
-	var rotors := sim.get_rotor_positions()
-	var size := rotors[0].length() / 0.11
-	drone_size = size
+	drone.build(sim.get_rotor_positions(), spins, float(preset["motor"].get("prop_radius_m", 0.0)))
+	drone_size = drone.size
 
-	var body := MeshInstance3D.new()
-	var body_mesh := BoxMesh.new()
-	body_mesh.size = Vector3(0.05, 0.03, 0.12) * size
-	body.mesh = body_mesh
-	body.material_override = _material(Color(0.15, 0.15, 0.17))
-	drone.add_child(body)
-
-	# Red nose marker: the front is -Z.
-	var nose := MeshInstance3D.new()
-	var nose_mesh := BoxMesh.new()
-	nose_mesh.size = Vector3(0.03, 0.02, 0.03) * size
-	nose.mesh = nose_mesh
-	nose.material_override = _material(Color(0.9, 0.1, 0.1))
-	nose.position = Vector3(0.0, 0.015, -0.07) * size
-	drone.add_child(nose)
-
-	# FPV camera: fixed to the frame, tilted up as on a real quad.
+	# FPV camera: fixed to the frame at the nose, tilted up as on a real quad.
 	fpv_camera = Camera3D.new()
-	fpv_camera.position = Vector3(0.0, 0.045, -0.1) * size # just ahead of the nose
+	fpv_camera.position = Vector3(0.0, 0.03, -0.09) * drone_size
 	fpv_camera.rotation_degrees.x = FPV_TILT_DEG
 	fpv_camera.fov = 110.0
 	fpv_camera.near = 0.01
+	fpv_camera.far = 4000.0
 	drone.add_child(fpv_camera)
 	if fpv_view:
 		fpv_camera.make_current()
-
-	var prop_mesh := CylinderMesh.new()
-	prop_mesh.top_radius = 0.0635 * size
-	prop_mesh.bottom_radius = 0.0635 * size
-	prop_mesh.height = 0.004 * size
-	var prop_material := _material(Color(0.2, 0.6, 0.9, 0.6))
-	prop_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var arm_material := _material(Color(0.1, 0.1, 0.1))
-
-	for rotor_position in rotors:
-		var arm := MeshInstance3D.new()
-		var arm_mesh := BoxMesh.new()
-		arm_mesh.size = Vector3(0.012 * size, 0.006 * size, rotor_position.length())
-		arm.mesh = arm_mesh
-		arm.material_override = arm_material
-		arm.position = rotor_position * 0.5
-		arm.rotation.y = atan2(rotor_position.x, rotor_position.z)
-		drone.add_child(arm)
-
-		var prop := MeshInstance3D.new()
-		prop.mesh = prop_mesh
-		prop.material_override = prop_material
-		prop.position = rotor_position + Vector3(0.0, 0.02, 0.0) * size
-		drone.add_child(prop)
 
 
 func _material(color: Color) -> StandardMaterial3D:

@@ -86,6 +86,10 @@ start gate and shows splits against your best lap. Touching a gate frame, tree o
 is a crash: press **R**, or switch arm off and on, to restart. **N** builds a new random map
 and **H** shows the key list and debug figures.
 
+**Graphics quality:** **F4** steps through low, medium and high. Low is the fastest and is
+the one to use on a slow computer; high adds bloom, soft contact shading and smoother
+edges. The choice is remembered.
+
 **Aerodynamics:** drag, ground effect and prop wash are modelled. Prop wash is the wobble
 you get when throttling up while sinking through your own wake; its strength is a slider on
 the **Aero** tab of the tuning panel (0 switches it off).

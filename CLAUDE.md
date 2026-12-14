@@ -72,10 +72,12 @@ per-platform library names).
 - `godot/input/` — `StickMapper` (raw controller axes/buttons → calibrated channels, saved
   per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
 - `godot/world/` — game logic around the flight, no physics: `CourseGenerator` (seeded
-  gates), `RaceTimer`, `Obstacles` (crash test), `WorldBuilder` (map nodes).
+  gates), `RaceTimer`, `Obstacles` (crash test), `WorldBuilder` (sky, lighting, map nodes, quality levels;
+  shaders in `world/shaders/`). All visuals are generated in code — no art assets.
 - `godot/ui/` — controller setup (F1), live tuning (F2), map and game mode (F3), OSD.
   `godot/tests/` — GDScript tests.
-- `godot/main.gd` — main scene glue: sticks, placeholder drone, map, timer, crashes, HUD.
+- `godot/drone_model.gd` — generated drone model (from the preset's rotors; looks only).
+- `godot/main.gd` — main scene glue: sticks, drone model, map, timer, crashes, HUD.
 
 Axes everywhere (core and Godot): +X right, +Y up, −Z forward. Mixer demands and
 controller axes: roll + = right, pitch + = nose up, yaw + = nose right. Stick input
@@ -184,5 +186,9 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
   tree or building is a **game-rule crash** (disarm + stop, restart with R or by cycling
   the arm switch) checked in GDScript (`Obstacles`); the flight model still only knows the
   flat ground, so there is no bounce or collision response.
+- **Graphics pass (between M6 and M7):** generated sky with clouds, haze, textured ground,
+  grass, trees, windowed buildings, striped gates, drone models with spinning props.
+  Three quality levels (F4, saved); measured on this laptop's integrated graphics at 1080p:
+  about 170 / 125 / 65 fps (was about 215 before). Windows untested.
 - Next: **M7 — latency hygiene (v-sync / fps cap settings, late input sampling, overlay)**.
 - License: MIT.
