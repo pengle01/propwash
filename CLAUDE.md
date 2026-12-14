@@ -48,9 +48,12 @@ scons experiment
 godot --headless --path godot --import
 godot --headless --path godot -s res://tests/test_input.gd
 
-# Course/lap-timer/crash tests and latency-estimate tests (GDScript, headless)
-godot --headless --path godot -s res://tests/test_course.gd
-godot --headless --path godot -s res://tests/test_latency.gd
+# Other GDScript tests: course/room/timer/crash, latency estimate, generated sounds
+godot --headless --path godot -s res://tests/test_course.gd   # also test_latency.gd, test_audio.gd
+
+# Packaged builds (needs Godot export templates; see README "Packaging")
+scons platform=linux target=template_release
+godot --headless --path godot --export-release "Linux" ../dist/linux/propwash.x86_64
 
 # Run: open the Godot project in the editor, or
 godot --path godot/
@@ -73,10 +76,13 @@ per-platform library names).
 - `godot/input/` — `StickMapper` (raw controller axes/buttons → calibrated channels, saved
   per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
 - `godot/world/` — game logic around the flight, no physics: `CourseGenerator` (seeded
-  gates), `RaceTimer`, `Obstacles` (crash test), `WorldBuilder` (sky, lighting, map nodes, quality levels;
-  shaders in `world/shaders/`). All visuals are generated in code — no art assets.
+  gates), `RoomCourse` + `RoomBuilder` (indoor 3 m room, hoops, boxes), `RaceTimer`,
+  `Obstacles` (crash test), `WorldBuilder` (sky, lighting, map nodes, quality levels;
+  shaders in `world/shaders/`). All visuals and sounds are generated in code — no assets.
+- `godot/audio/drone_audio.gd` — generated motor, wind and cue sounds.
 - `godot/ui/` — controller setup (F1), live tuning (F2), map and game mode (F3), display
-  and latency (F5), OSD, timing overlay (L, `LatencyMeter`). `godot/tests/` — GDScript tests.
+  and latency (F5), main menu (Esc), OSD, timing overlay (L, `LatencyMeter`).
+  `godot/tests/` — GDScript tests.
 - `godot/display_settings.gd` — v-sync, fps cap, fullscreen, tick rate (`user://settings.cfg`).
 - `godot/drone_model.gd` — generated drone model (from the preset's rotors; looks only).
 - `godot/main.gd` — main scene glue: sticks, drone model, map, timer, crashes, HUD.
@@ -147,52 +153,40 @@ generic gamepad fallback and keyboard for testing before hardware is connected.
 
 ## Status
 
-- **M0–M2 — scaffold, rigid body/motors/battery/mixer, Acro flight controller:** done and
-  verified on Linux. The 5-inch motor constants are fitted to a vendor thrust-stand point;
-  inertia, rotor inertia, current limit and battery values are estimates. Tick-rate
-  experiment done (default 1 kHz). Not modelled: feedforward jitter reduction, dynamic
-  notch / RPM filters, dynamic idle, throttle curve. Known gap: the loop tolerates ~12×
-  stock P/D before oscillating, because sensor/ESC delays and noise are not modelled.
-- **M3 — input:** controller mapping, wizard, calibration, deadband and per-device
-  persistence. Verified on Linux, including a flight by the owner with a real RadioMaster
-  Pocket. Windows untested. Godot quirks on Linux: the Pocket is treated as a gamepad, so
-  axes arrive reordered (throttle as a 0..1 trigger axis, channels 7–8 dropped), and an
-  axis reads 0 until it first moves — an unreported throttle is read as zero. A controller
-  with no saved setup opens the wizard automatically.
-- **M4 — Angle & Horizon + tuning UI + presets:** implemented and verified on Linux by
-  tests (77 core tests) and a scripted flight; **not yet flown by hand**, Windows untested.
-  Angle/Horizon use the sim's true attitude (no gyro/accelerometer estimator) and yaw stays
-  a body rate. Mode switch positions: Acro end / middle = Horizon / far end = Angle (rerun
-  the wizard once so a three-position switch is read). Tuning panel (F2) edits the preset
-  live through `SimCore.apply_preset_json`; profiles save to `user://presets`. The tinywhoop
-  preset is **all estimates** (no measured data) on the stock Betaflight tune.
-- **M5 — aerodynamics:** implemented and verified on Linux by tests (90 core tests) and a
-  scripted dive; **not yet flown by hand**, Windows untested. Contributors in
-  `src/core/aero.*`: rotor drag (linear, scales with rotor speed) + body drag (quadratic,
-  per axis), ground effect (per rotor, capped at ×1.2), prop wash (per-rotor mean loss +
-  independent sum-of-sines noise, gated by descent / induced velocity). Thrust falls with
-  airspeed through the disc (in the motor model). All coefficients are **estimates** in the
-  presets' `aerodynamics` block; top speed comes out near 180 km/h (5-inch) and 55 km/h
-  (whoop). Tuning panel has an Aero tab with the prop-wash and ground-effect sliders. The
-  ground is still a flat plane; steady wind exists in the core but has no UI.
-- **M6 — maps and modes:** implemented and verified on Linux by GDScript tests and a
-  scripted autopilot that flew a full two-lap timed run in the real scene; **not yet flown
-  by hand**, Windows untested. Seeded gate course (`CourseGenerator`), lap/split/best
-  timing (`RaceTimer`, bests in `user://times.cfg` per course and drone), procedural map
-  (`WorldBuilder`), free fly or time trial (map panel, F3), OSD. Touching a gate frame,
-  tree or building is a **game-rule crash** (disarm + stop, restart with R or by cycling
-  the arm switch) checked in GDScript (`Obstacles`); the flight model still only knows the
-  flat ground, so there is no bounce or collision response.
-- **Graphics pass (between M6 and M7):** generated sky with clouds, haze, textured ground,
-  grass, trees, windowed buildings, striped gates, drone models with spinning props.
-  Three quality levels (F4, saved); measured on this laptop's integrated graphics at 1080p:
-  about 170 / 125 / 65 fps (was about 215 before). Windows untested.
-- **M7 — latency hygiene:** implemented and verified on Linux by tests and a scripted
-  run; Windows untested. Defaults: v-sync off, 240 fps cap, two swapchain images
-  (`project.godot`). `main.gd` runs first in the frame and reads the sticks immediately
-  before stepping the sim. The overlay's stick-to-screen figure is an **estimate**: frame,
-  sim and render times are measured; v-sync wait and display scan-out are modelled; radio,
-  USB polling and monitor response are not included. No hardware latency measurement yet.
-- **Windows has never been built or tested** (applies to every milestone above).
-- Next: **M8 — polish (audio, menus, CC0 assets, credits, packaged builds)**.
+Everything below is verified **on Linux only. Windows has never been built or tested.**
+M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 by hand.
+
+- **M0–M2 — scaffold, rigid body/motors/battery/mixer, Acro flight controller:** done. The
+  5-inch motor constants are fitted to a vendor thrust-stand point; inertia, rotor inertia,
+  current limit and battery values are estimates. Not modelled: feedforward jitter
+  reduction, dynamic notch / RPM filters, dynamic idle, throttle curve. Known gap: the loop
+  tolerates ~12× stock P/D before oscillating (no sensor/ESC delay or noise modelled).
+- **M3 — input:** mapping, wizard, calibration, deadband, per-device persistence; flown
+  with a real RadioMaster Pocket. Godot quirks on Linux: the Pocket is treated as a gamepad
+  (axes reordered, throttle a 0..1 trigger axis, channels 7–8 dropped), and an axis reads 0
+  until it first moves — an unreported throttle reads as zero. An unconfigured controller
+  opens the wizard automatically.
+- **M4 — Angle & Horizon, tuning UI, presets:** Angle/Horizon use the sim's true attitude
+  (no estimator); yaw stays a body rate. Mode switch: Acro end / middle = Horizon / far end
+  = Angle. Tuning panel (F2) edits the preset live via `SimCore.apply_preset_json`; profiles
+  save to `user://presets`. The tinywhoop preset is **all estimates**.
+- **M5 — aerodynamics:** rotor + body drag, ground effect (capped ×1.2), per-rotor prop
+  wash, thrust falling with airspeed. All coefficients are **estimates** (presets'
+  `aerodynamics` block); top speed ≈ 180 km/h (5-inch), 55 km/h (whoop). Ground is a flat
+  plane; steady wind exists in the core but has no UI.
+- **M6 — maps and modes:** seeded gate course, lap/split/best timing (`user://times.cfg`,
+  per course and drone), free fly or time trial (F3), OSD. Touching an obstacle is a
+  **game-rule crash** (disarm + stop; restart with R or by cycling the arm switch) checked
+  in GDScript; the flight model only knows the flat ground — no bounce or collision response.
+- **Graphics pass:** generated sky, ground, grass, trees, buildings, gates, drone models.
+  Three quality levels (F4); about 170 / 125 / 65 fps at 1080p on integrated graphics.
+- **M7 — latency:** defaults v-sync off, 240 fps cap, two swapchain images. `main.gd` runs
+  first in the frame and reads the sticks right before stepping the sim. The overlay's
+  stick-to-screen figure is an **estimate** (frame, sim, render measured; v-sync wait and
+  scan-out modelled; radio, USB, monitor response excluded). No hardware measurement yet.
+- **M8 — polish (in progress):** done: indoor room course (3 m × 3 m × 2.5 m, 3–6 hoops of
+  50–60 cm on stacks of 30 cm boxes, walls and ceiling are crashes), generated audio (not
+  yet listened to by anyone), main menu, `CREDITS.md`, export presets. **Not done:**
+  packaged builds (export templates not installed; Windows library not built), and no CC0
+  assets were sourced — everything is still generated.
 - License: MIT.

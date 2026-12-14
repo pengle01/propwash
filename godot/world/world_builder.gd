@@ -134,9 +134,9 @@ static func build(parent: Node3D, world_seed: int, gates: Array[Dictionary], obs
 
 
 # Colours the gates: passed, next and still to come.
-static func show_progress(gate_materials: Array, next_gate: int, passed: int) -> void:
+static func show_progress(gate_materials: Array, next_gate: int, passed: int, idle := GATE_IDLE) -> void:
 	for i in gate_materials.size():
-		var color := GATE_IDLE
+		var color := idle
 		if i == next_gate:
 			color = GATE_NEXT
 		elif i < passed:

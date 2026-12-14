@@ -16,6 +16,9 @@ func _init() -> void:
 	test_timer_interpolates_within_a_frame()
 	test_time_format()
 	test_obstacles()
+	test_room_layout()
+	test_room_is_flyable()
+	test_hoop_crossing()
 	print("\ncourse tests: %s" % ("all passed" if failures == 0 else "%d FAILED checks" % failures))
 	quit(1 if failures > 0 else 0)
 
@@ -198,3 +201,80 @@ func test_obstacles() -> void:
 	check(not world.hit_along(Vector3(0.0, 1.0, 0.0), Vector3(4.0, 1.0, 0.0), 0.1), "stopping short of it")
 	world.clear()
 	check(world.count() == 0 and not world.touches(Vector3(5.0, 1.0, 0.0), 0.1), "cleared")
+
+
+func test_room_layout() -> void:
+	print("room layout")
+	var a := RoomCourse.generate(7, 4)
+	var b := RoomCourse.generate(7, 4)
+	check(str(a) == str(b), "same seed, same room")
+	check(str(a) != str(RoomCourse.generate(8, 4)), "another seed, another room")
+	check(RoomCourse.generate(1, 1)["gates"].size() == 3 and RoomCourse.generate(1, 40)["gates"].size() == 6, "hoop count is kept to 3..6")
+	var room := RoomCourse.bounds()
+	near(room.size.x, 3.0, "room width")
+	near(room.size.z, 3.0, "room depth")
+	check(room.grow(-0.2).has_point(Vector3(0.0, 0.3, 0.0)), "the pad is inside, clear of the walls")
+	for course_seed in 100:
+		for hoops in [3, 4, 5, 6]:
+			var layout := RoomCourse.generate(course_seed, hoops)
+			var gates: Array = layout["gates"]
+			near((gates[0]["forward"] as Vector3).dot(Vector3(0.0, 0.0, -1.0)), 1.0, "hoop 0 faces away from the pad")
+			near((gates[0]["position"] as Vector3).x, 0.0, "hoop 0 is straight ahead")
+			for gate: Dictionary in gates:
+				var diameter: float = gate["width"]
+				check(diameter >= 0.5 - 1e-6 and diameter <= 0.6 + 1e-6, "hoop diameter %f is 50 to 60 cm" % diameter)
+				var reach := 0.5 * diameter + RoomCourse.TUBE
+				var centre: Vector3 = gate["position"]
+				var side_room := minf(minf(centre.x - room.position.x, room.end.x - centre.x), minf(centre.z - room.position.z, room.end.z - centre.z))
+				check(side_room >= reach + 0.1, "hoop has space between it and the walls")
+				check(centre.y - reach >= -1e-6 and centre.y + reach <= room.end.y - 0.5, "hoop stands on the floor or on boxes, below the ceiling")
+			for box: Vector3 in layout["boxes"]:
+				check(room.grow(-0.15 + 1e-4).has_point(box), "box is inside the room")
+				near(fmod(box.y, 0.3), 0.15, "boxes are stacked in 30 cm steps")
+
+
+func test_room_is_flyable() -> void:
+	print("room is flyable")
+	var radius := 0.05 # a tinywhoop
+	for course_seed in 100:
+		for hoops in [3, 4, 5, 6]:
+			var layout := RoomCourse.generate(course_seed, hoops)
+			var holder := Node3D.new()
+			var obstacles := Obstacles.new()
+			RoomBuilder.build(holder, course_seed, layout, obstacles)
+			var gates: Array[Dictionary] = []
+			gates.assign(layout["gates"])
+			check(not obstacles.touches(Vector3(0.0, 0.03, 0.0), 0.16), "pad is clear, even for a 5-inch")
+			# Pad to hoop 0, then hoop to hoop round the loop, in straight lines.
+			var timer := RaceTimer.new()
+			timer.setup(gates, 1)
+			var from := Vector3(0.0, 0.3, 0.0)
+			var clear := true
+			for i in gates.size() + 1:
+				var gate := gates[i % gates.size()]
+				var to: Vector3 = gate["position"] + gate["forward"] * 0.12
+				if obstacles.hit_along(from, gate["position"], radius) or obstacles.hit_along(gate["position"], to, radius):
+					clear = false
+				timer.advance(from, to, 1.0)
+				from = to
+			check(clear, "seed %d, %d hoops: straight lines between hoops are clear" % [course_seed, hoops])
+			check(timer.state == RaceTimer.State.FINISHED, "seed %d, %d hoops: the lap counts" % [course_seed, hoops])
+			# Walls, ceiling and the hoop's ring are solid.
+			var room := RoomCourse.bounds()
+			check(obstacles.touches(Vector3(room.end.x + 0.02, 1.0, -1.0), radius), "wall")
+			check(obstacles.touches(Vector3(-0.9, room.end.y, -1.1), radius), "ceiling")
+			var first := gates[0]
+			check(obstacles.touches(first["position"] + Vector3(0.5 * first["width"] + 0.02, 0.0, 0.0), radius), "hoop ring")
+			check(obstacles.touches(first["position"] + Vector3(0.0, 0.5 * first["width"] + 0.02, 0.0), radius), "top of the hoop ring")
+			holder.free()
+
+
+func test_hoop_crossing() -> void:
+	print("hoop crossing")
+	var hoop := {"position": Vector3(0.0, 1.0, -1.0), "forward": Vector3(0.0, 0.0, -1.0), "width": 0.5, "height": 0.5, "round": true}
+	var through := CourseGenerator.crossing(hoop, Vector3(0.1, 1.1, -0.9), Vector3(0.1, 1.1, -1.1))
+	check(through["inside"], "through the middle")
+	# The corner of the square around the hoop is outside the circle.
+	var corner := CourseGenerator.crossing(hoop, Vector3(0.22, 1.22, -0.9), Vector3(0.22, 1.22, -1.1))
+	check(not corner["inside"], "corner is outside a round hoop")
+	check(CourseGenerator.crossing(hoop, Vector3(0.0, 1.0, -1.1), Vector3(0.0, 1.0, -0.9)).is_empty(), "backwards does not count")

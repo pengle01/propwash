@@ -8,7 +8,8 @@ extends RefCounted
 # line. The start pad is at the origin facing -Z, with gate 0 straight ahead.
 # A gate is { "position": Vector3 (centre of the opening), "forward": Vector3
 # (horizontal unit vector, the direction to fly through), "width": float,
-# "height": float } in metres.
+# "height": float } in metres. A gate with "round": true is a hoop: its
+# opening is a circle of diameter "width".
 
 const START_TO_FIRST_GATE := 14.0 # m
 const SPACING := 24.0 # m between gates, on average
@@ -68,8 +69,13 @@ static func crossing(gate: Dictionary, p0: Vector3, p1: Vector3) -> Dictionary:
 	var hit := p0.lerp(p1, fraction) - centre
 	var right := forward.cross(Vector3.UP)
 	var offset := Vector2(hit.dot(right), hit.y)
+	var inside: bool
+	if gate.get("round", false):
+		inside = offset.length() <= 0.5 * gate["width"]
+	else:
+		inside = absf(offset.x) <= 0.5 * gate["width"] and absf(offset.y) <= 0.5 * gate["height"]
 	return {
 		"fraction": fraction,
-		"inside": absf(offset.x) <= 0.5 * gate["width"] and absf(offset.y) <= 0.5 * gate["height"],
+		"inside": inside,
 		"offset": offset,
 	}

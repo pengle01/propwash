@@ -24,3 +24,6 @@ godot/.godot/
 
 # Test build output
 build/
+
+# Packaged builds
+dist/

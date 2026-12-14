@@ -38,6 +38,8 @@ var drone_size := 1.0 # 1 = a 5-inch
 var display := DisplaySettings.new()
 var display_panel: DisplayPanel
 var latency: LatencyOverlay
+var menu: MainMenu
+var audio: DroneAudio
 var message := ""
 var message_time := 0.0
 var drone: DroneModel
@@ -51,6 +53,7 @@ var map_panel: MapPanel
 
 # Map and game mode.
 var time_trial := true
+var indoor := false # the 3 m room instead of the field
 var course_seed := 1
 var gate_count := 8
 var laps := 3
@@ -78,6 +81,8 @@ func _ready() -> void:
 	Input.joy_connection_changed.connect(func(_device: int, _connected: bool) -> void: _pick_controller())
 	_pick_controller()
 	_apply_display(false)
+	if not setup_panel.visible: # an unconfigured radio goes straight to its setup
+		_open_menu()
 
 
 func _process(delta: float) -> void:
@@ -97,6 +102,7 @@ func _process(delta: float) -> void:
 	drone.transform = sim.get_interpolated_transform()
 	var telemetry: Dictionary = sim.get_telemetry()
 	drone.spin(telemetry["rpm"], delta)
+	audio.update(telemetry["rpm"], telemetry["speed_m_s"])
 	_follow_flight(delta)
 	_update_camera(delta)
 	message_time = maxf(0.0, message_time - delta)
@@ -126,13 +132,14 @@ func _crash() -> void:
 	crashed = true
 	sim.set_armed(false)
 	sim.halt()
+	audio.crashed()
 	osd.say("CRASHED\nR or arm switch off and on: restart", 3600.0, Osd.BAD)
 
 
 func _hint(telemetry: Dictionary) -> String:
-	if telemetry["armed"] or crashed:
+	if telemetry["armed"] or crashed or menu.visible:
 		return ""
-	return "Space or arm switch: arm    R: restart    F3: map    F2: tuning    F1: controller    H: help"
+	return "Space or arm switch: arm    R: restart    Esc: menu    H: keys"
 
 
 # Returns [throttle 0..1, roll, pitch, yaw -1..1]; + = stick right / forward / right.
@@ -236,6 +243,8 @@ func _follow_arm_switch() -> void:
 	if on == arm_switch_was_on:
 		return
 	arm_switch_was_on = on
+	if on:
+		menu.hide() # arming from the radio goes straight to flying
 	if on and (crashed or (time_trial and timer.state == RaceTimer.State.FINISHED)):
 		_reset() # after a crash or a finished run, arming again starts over
 	if mapper.switches["arm"]["toggle"]:
@@ -251,6 +260,11 @@ func _follow_arm_switch() -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
+		return
+	if key.keycode == KEY_ESCAPE:
+		_toggle_menu()
+		return
+	if menu.visible:
 		return
 	if key.keycode == KEY_F1:
 		if setup_panel.visible:
@@ -271,7 +285,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if map_panel.visible:
 			map_panel.close()
 		else:
-			map_panel.open(time_trial, course_seed, gate_count, laps, _best_times_text())
+			map_panel.open(indoor, time_trial, course_seed, gate_count, laps, _best_times_text())
 		return
 	if key.keycode == KEY_F5:
 		if display_panel.visible:
@@ -330,7 +344,41 @@ func _unhandled_input(event: InputEvent) -> void:
 			_say("V-sync: %s." % DisplaySettings.VSYNC_NAMES[display.vsync])
 		KEY_I:
 			sim.integrator = 1 - sim.integrator
-		KEY_ESCAPE:
+
+
+# Esc: closes whatever panel is open, otherwise opens or closes the menu.
+func _toggle_menu() -> void:
+	if menu.visible:
+		menu.hide()
+		return
+	var open_panels: Array = [setup_panel, tuning_panel, map_panel, display_panel].filter(func(panel: Control) -> bool: return panel.visible)
+	if not open_panels.is_empty():
+		for panel: Control in open_panels:
+			panel.call("close")
+		return
+	sim.set_armed(false)
+	_open_menu()
+
+
+func _open_menu() -> void:
+	osd.say("", 0.0) # nothing showing through from behind
+	menu.open()
+
+
+func _on_menu_chosen(action: String) -> void:
+	menu.hide()
+	match action:
+		"map":
+			map_panel.open(indoor, time_trial, course_seed, gate_count, laps, _best_times_text())
+		"tuning":
+			tuning_panel.open()
+		"controller":
+			setup_panel.open()
+		"display":
+			display_panel.open(graphics_quality)
+		"keys":
+			hud.show()
+		"quit":
 			get_tree().quit()
 
 
@@ -370,9 +418,17 @@ func _build_map() -> void:
 	if world.has("root"):
 		world["root"].queue_free()
 	var course: Array[Dictionary] = []
-	if time_trial:
-		course = CourseGenerator.generate(course_seed, gate_count)
-	world = WorldBuilder.build(self, course_seed, course, obstacles)
+	if indoor:
+		var layout := RoomCourse.generate(course_seed, gate_count)
+		world = RoomBuilder.build(self, course_seed, layout, obstacles)
+		if time_trial:
+			course.assign(layout["gates"])
+	else:
+		if time_trial:
+			course = CourseGenerator.generate(course_seed, gate_count)
+		world = WorldBuilder.build(self, course_seed, course, obstacles)
+	# Indoors the room is lit by its own lamps, not by the sun.
+	(lighting["sun"] as DirectionalLight3D).visible = not indoor
 	timer.setup(course, laps)
 	timer.forget_bests()
 	_load_best_times()
@@ -404,7 +460,11 @@ func _show_gate_progress() -> void:
 	var passed := 0
 	if timer.state == RaceTimer.State.RUNNING:
 		passed = timer.gates.size() if timer.next_gate == 0 else timer.next_gate
-	WorldBuilder.show_progress(world["gate_materials"], -1 if timer.state == RaceTimer.State.FINISHED else timer.next_gate, passed)
+	var next := timer.next_gate
+	if timer.state == RaceTimer.State.FINISHED or timer.gates.is_empty():
+		next = -1 # nothing to aim for: finished, or free fly
+	# Indoors the walls are pale, so hoops still to come are blue.
+	WorldBuilder.show_progress(world["gate_materials"], next, passed, Color(0.1, 0.3, 0.85) if indoor else WorldBuilder.GATE_IDLE)
 
 
 func _connect_timer() -> void:
@@ -413,10 +473,12 @@ func _connect_timer() -> void:
 			osd.show_split(RaceTimer.format_time(split_s), Osd.PLAIN)
 		else:
 			osd.show_split("%+.3f" % delta_s, Osd.GOOD if delta_s <= 0.0 else Osd.BAD)
+		audio.gate_passed()
 		_show_gate_progress())
 	timer.lap_finished.connect(func(lap: int, lap_s: float, is_best: bool) -> void:
 		osd.show_split("Lap %d   %s%s" % [lap, RaceTimer.format_time(lap_s), "   BEST LAP" if is_best else ""],
 				Osd.GOOD if is_best else Osd.PLAIN, 3.0)
+		audio.lap_finished()
 		_save_best_times()
 		_show_gate_progress())
 	timer.race_finished.connect(func(total_s: float, is_best: bool) -> void:
@@ -428,7 +490,7 @@ func _connect_timer() -> void:
 
 # Best times are kept per course (seed, gates, laps) and per drone.
 func _times_section() -> String:
-	return "course_%d_%d_%d" % [course_seed, gate_count, laps]
+	return "%s_%d_%d_%d" % ["room" if indoor else "course", course_seed, _gate_count(), laps]
 
 
 func _load_best_times() -> void:
@@ -462,10 +524,18 @@ func _best_times_text() -> String:
 		RaceTimer.format_time(timer.best_lap_s), RaceTimer.format_time(timer.best_total_s)]
 
 
+# Gates on the current course: the room holds fewer than the field.
+func _gate_count() -> int:
+	if indoor:
+		return clampi(gate_count, RoomCourse.MIN_HOOPS, RoomCourse.MAX_HOOPS)
+	return gate_count
+
+
 func _load_map_settings() -> void:
 	var file := ConfigFile.new()
 	file.load(SETTINGS_PATH)
 	time_trial = bool(file.get_value("map", "time_trial", true))
+	indoor = bool(file.get_value("map", "indoor", false))
 	course_seed = int(file.get_value("map", "seed", 1))
 	gate_count = clampi(int(file.get_value("map", "gates", 8)), 3, 40)
 	laps = clampi(int(file.get_value("map", "laps", 3)), 1, 20)
@@ -476,13 +546,15 @@ func _save_map_settings() -> void:
 	var file := ConfigFile.new()
 	file.load(SETTINGS_PATH)
 	file.set_value("map", "time_trial", time_trial)
+	file.set_value("map", "indoor", indoor)
 	file.set_value("map", "seed", course_seed)
 	file.set_value("map", "gates", gate_count)
 	file.set_value("map", "laps", laps)
 	file.save(SETTINGS_PATH)
 
 
-func _on_map_chosen(new_time_trial: bool, new_seed: int, new_gates: int, new_laps: int) -> void:
+func _on_map_chosen(new_indoor: bool, new_time_trial: bool, new_seed: int, new_gates: int, new_laps: int) -> void:
+	indoor = new_indoor
 	time_trial = new_time_trial
 	course_seed = new_seed
 	gate_count = clampi(new_gates, 3, 40)
@@ -492,6 +564,8 @@ func _on_map_chosen(new_time_trial: bool, new_seed: int, new_gates: int, new_lap
 	_build_map()
 	_reset()
 	map_panel.close()
+	if indoor and drone_size > 0.6:
+		_say("This room is sized for the tinywhoop: choose it with F2.")
 
 
 func _axis(positive: Key, negative: Key) -> float:
@@ -507,6 +581,10 @@ func _update_camera(delta: float) -> void:
 	# A small craft is followed from closer, so it stays visible.
 	var reach := clampf(drone_size, 0.3, 1.0)
 	var target := drone.global_position - camera_heading * 1.5 * reach + Vector3(0.0, 0.5 * reach, 0.0)
+	if world.has("bounds"):
+		# Indoors the camera stays inside the room.
+		var room: AABB = (world["bounds"] as AABB).grow(-0.08)
+		target = target.clamp(room.position, room.end)
 	chase_camera.global_position = chase_camera.global_position.lerp(target, minf(1.0, 12.0 * delta))
 	if chase_camera.global_position.distance_to(drone.global_position) > 0.05:
 		chase_camera.look_at(drone.global_position, Vector3.UP)
@@ -538,8 +616,8 @@ func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 		"M: flight mode   F3: map and game mode   F2: tuning and presets   F1: controller setup",
 		"R: restart   N: new random map   C: camera   G: controller on/off   H: hide this",
 		"F5: display and latency   L: timing overlay   T: physics rate   F: fps cap   V: v-sync   F11: fullscreen",
-		"F4: graphics quality (%s)   I: integrator   Esc: quit" % WorldBuilder.QUALITY_NAMES[graphics_quality],
-		"map seed %d%s" % [course_seed, "   %d gates, %d laps" % [gate_count, laps] if time_trial else "   free fly"],
+		"F4: graphics quality (%s)   I: integrator   Esc: menu" % WorldBuilder.QUALITY_NAMES[graphics_quality],
+		"%s   seed %d%s" % ["room" if indoor else "field", course_seed, "   %d gates, %d laps" % [_gate_count(), laps] if time_trial else "   free fly"],
 	]
 	hud.text = "\n".join(lines)
 
@@ -589,6 +667,14 @@ func _build_world() -> void:
 	setup_panel.hide()
 	layer.add_child(setup_panel)
 
+	menu = MainMenu.new()
+	menu.hide()
+	menu.chosen.connect(_on_menu_chosen)
+	layer.add_child(menu)
+
+	audio = DroneAudio.new()
+	add_child(audio)
+
 	tuning_panel = TuningPanel.new()
 	tuning_panel.setup(sim)
 	tuning_panel.hide()
@@ -611,6 +697,11 @@ func _build_drone() -> void:
 	add_child(drone)
 	drone.build(sim.get_rotor_positions(), spins, float(preset["motor"].get("prop_radius_m", 0.0)))
 	drone_size = drone.size
+	audio.set_top_rpm(float(preset["motor"]["kv_rpm_per_volt"]) * float(preset["battery"]["cells"]) * 4.2)
+	# The drone's own body is not drawn in the FPV view: on a small craft the
+	# prop guards would fill the picture.
+	for part in drone.find_children("*", "VisualInstance3D", true, false):
+		(part as VisualInstance3D).layers = 2
 
 	# FPV camera: fixed to the frame at the nose, tilted up as on a real quad.
 	fpv_camera = Camera3D.new()
@@ -619,6 +710,7 @@ func _build_drone() -> void:
 	fpv_camera.fov = 110.0
 	fpv_camera.near = 0.01
 	fpv_camera.far = 4000.0
+	fpv_camera.cull_mask = 0xFFFFF & ~2
 	drone.add_child(fpv_camera)
 	if fpv_view:
 		fpv_camera.make_current()
