@@ -18,6 +18,8 @@ func _init() -> void:
 	test_obstacles()
 	test_room_layout()
 	test_room_is_flyable()
+	test_landing_only_counts_after_the_last_gate()
+	test_school()
 	test_hoop_crossing()
 	print("\ncourse tests: %s" % ("all passed" if failures == 0 else "%d FAILED checks" % failures))
 	quit(1 if failures > 0 else 0)
@@ -218,9 +220,16 @@ func test_room_layout() -> void:
 		for hoops in [3, 4, 5, 6]:
 			var layout := RoomCourse.generate(course_seed, hoops)
 			var gates: Array = layout["gates"]
+			check(gates.size() == hoops, "hoop count")
 			near((gates[0]["forward"] as Vector3).dot(Vector3(0.0, 0.0, -1.0)), 1.0, "hoop 0 faces away from the pad")
 			near((gates[0]["position"] as Vector3).x, 0.0, "hoop 0 is straight ahead")
+			# Not a loop: it goes away from the pad, comes back, and goes away again.
+			var away := 0
+			var back := 0
 			for gate: Dictionary in gates:
+				var forward: Vector3 = gate["forward"]
+				away += 1 if forward.z < -0.5 else 0
+				back += 1 if forward.z > 0.5 else 0
 				var diameter: float = gate["width"]
 				check(diameter >= 0.5 - 1e-6 and diameter <= 0.6 + 1e-6, "hoop diameter %f is 50 to 60 cm" % diameter)
 				var reach := 0.5 * diameter + RoomCourse.TUBE
@@ -228,9 +237,21 @@ func test_room_layout() -> void:
 				var side_room := minf(minf(centre.x - room.position.x, room.end.x - centre.x), minf(centre.z - room.position.z, room.end.z - centre.z))
 				check(side_room >= reach + 0.1, "hoop has space between it and the walls")
 				check(centre.y - reach >= -1e-6 and centre.y + reach <= room.end.y - 0.5, "hoop stands on the floor or on boxes, below the ceiling")
+			check(away >= 2 and back == 1, "the course winds: away, back, away")
+			var last: Vector3 = gates[hoops - 1]["position"]
+			check((gates[0]["position"] as Vector3).distance_to(last) > 1.5, "it ends across the room from where it began")
+			var on_landing := false
+			var landing: Vector3 = layout["landing"]
 			for box: Vector3 in layout["boxes"]:
 				check(room.grow(-0.15 + 1e-4).has_point(box), "box is inside the room")
 				near(fmod(box.y, 0.3), 0.15, "boxes are stacked in 30 cm steps")
+				if box.distance_to(landing - Vector3(0.0, 0.15, 0.0)) < 1e-4:
+					on_landing = true
+			check(on_landing, "the landing spot is the top of a box")
+			check(landing.y >= 0.3 - 1e-6 and landing.y <= 0.6 + 1e-6, "one or two boxes high")
+			check(RoomCourse.is_on_landing(landing, landing + Vector3(0.1, 0.02, -0.1), 0.02), "sitting on the box counts")
+			check(not RoomCourse.is_on_landing(landing, landing + Vector3(0.1, 0.4, -0.1), 0.02), "hovering over it does not")
+			check(not RoomCourse.is_on_landing(landing, landing + Vector3(0.3, 0.02, 0.0), 0.02), "beside it does not")
 
 
 func test_room_is_flyable() -> void:
@@ -241,24 +262,42 @@ func test_room_is_flyable() -> void:
 			var layout := RoomCourse.generate(course_seed, hoops)
 			var holder := Node3D.new()
 			var obstacles := Obstacles.new()
-			RoomBuilder.build(holder, course_seed, layout, obstacles)
+			var built := RoomBuilder.build(holder, course_seed, layout, obstacles)
 			var gates: Array[Dictionary] = []
 			gates.assign(layout["gates"])
 			check(not obstacles.touches(Vector3(0.0, 0.03, 0.0), 0.16), "pad is clear, even for a 5-inch")
-			# Pad to hoop 0, then hoop to hoop round the loop, in straight lines.
+			# Pad to a point in front of each hoop, through it, on to the next,
+			# then over the landing box and down onto it. One second a leg.
 			var timer := RaceTimer.new()
-			timer.setup(gates, 1)
+			timer.setup(gates, 3, true)
+			check(timer.laps == 1, "a course that ends in a landing is flown once")
+			var finished := [false]
+			timer.race_finished.connect(func(_total: float, _best: bool) -> void: finished[0] = true)
 			var from := Vector3(0.0, 0.3, 0.0)
 			var clear := true
-			for i in gates.size() + 1:
-				var gate := gates[i % gates.size()]
-				var to: Vector3 = gate["position"] + gate["forward"] * 0.12
-				if obstacles.hit_along(from, gate["position"], radius) or obstacles.hit_along(gate["position"], to, radius):
+			for gate in gates:
+				var before: Vector3 = gate["position"] - gate["forward"] * 0.4
+				var after: Vector3 = gate["position"] + gate["forward"] * 0.15
+				if obstacles.hit_along(from, before, radius) or obstacles.hit_along(before, after, radius):
 					clear = false
-				timer.advance(from, to, 1.0)
-				from = to
-			check(clear, "seed %d, %d hoops: straight lines between hoops are clear" % [course_seed, hoops])
-			check(timer.state == RaceTimer.State.FINISHED, "seed %d, %d hoops: the lap counts" % [course_seed, hoops])
+				timer.advance(from, before, 1.0)
+				timer.advance(before, after, 1.0)
+				from = after
+			check(timer.awaiting_landing and timer.state == RaceTimer.State.RUNNING, "after the last hoop only the landing is left")
+			var landing: Vector3 = built["landing"]
+			var over := landing + Vector3(0.0, 0.5, 0.0)
+			var resting := landing + Vector3(0.0, radius + 0.005, 0.0)
+			if obstacles.hit_along(from, over, radius) or obstacles.hit_along(over, resting, radius):
+				clear = false
+			check(clear, "seed %d, %d hoops: the way through the hoops and onto the box is clear" % [course_seed, hoops])
+			check(obstacles.touches(landing - Vector3(0.0, 0.01, 0.0), 0.005), "the landing box is solid")
+			timer.advance(from, over, 1.0)
+			timer.advance(over, resting, 1.0)
+			timer.landed(0.4)
+			check(finished[0] and timer.state == RaceTimer.State.FINISHED, "seed %d, %d hoops: landing ends the run" % [course_seed, hoops])
+			# The clock started 0.4 m into the 0.55 m leg through the first hoop
+			# and stopped 0.4 s before the end of the last leg.
+			near(timer.elapsed_s(), 2.0 * hoops + 2.0 - 0.4 - (1.0 + 0.4 / 0.55), "the clock runs from the first hoop to touchdown", 1e-6)
 			# Walls, ceiling and the hoop's ring are solid.
 			var room := RoomCourse.bounds()
 			check(obstacles.touches(Vector3(room.end.x + 0.02, 1.0, -1.0), radius), "wall")
@@ -267,6 +306,89 @@ func test_room_is_flyable() -> void:
 			check(obstacles.touches(first["position"] + Vector3(0.5 * first["width"] + 0.02, 0.0, 0.0), radius), "hoop ring")
 			check(obstacles.touches(first["position"] + Vector3(0.0, 0.5 * first["width"] + 0.02, 0.0), radius), "top of the hoop ring")
 			holder.free()
+
+
+func test_landing_only_counts_after_the_last_gate() -> void:
+	print("landing only counts after the last gate")
+	var course := CourseGenerator.generate(3, 4)
+	var timer := RaceTimer.new()
+	timer.setup(course, 1, true)
+	timer.landed()
+	check(timer.state == RaceTimer.State.WAITING, "landing before the start does nothing")
+	for i in 2:
+		var gate := course[i]
+		timer.advance(gate["position"] - gate["forward"], gate["position"] + gate["forward"], 1.0)
+	timer.landed()
+	check(timer.state == RaceTimer.State.RUNNING and not timer.awaiting_landing, "landing half way does nothing")
+	for i in range(2, 4):
+		var gate := course[i]
+		timer.advance(gate["position"] - gate["forward"], gate["position"] + gate["forward"], 1.0)
+	check(timer.awaiting_landing, "all gates passed")
+	# Flying back through the first gate does not finish it; landing does.
+	timer.advance(course[0]["position"] - course[0]["forward"], course[0]["position"] + course[0]["forward"], 1.0)
+	check(timer.state == RaceTimer.State.RUNNING, "the start gate is not the finish")
+	timer.landed()
+	check(timer.state == RaceTimer.State.FINISHED, "landed")
+	timer.restart()
+	check(not timer.awaiting_landing and timer.state == RaceTimer.State.WAITING, "restart clears it")
+
+
+func test_school() -> void:
+	print("school")
+	check(str(SchoolPlan.generate(5)["boxes"]) == str(SchoolPlan.generate(5)["boxes"]), "same seed, same school")
+	check(str(SchoolPlan.generate(5)["boxes"]) != str(SchoolPlan.generate(6)["boxes"]), "another seed moves the clutter")
+	check(str(SchoolPlan.generate(5)["gates"]) == str(SchoolPlan.generate(6)["gates"]), "the course is the same for every seed")
+	var corridor_z := 0.5 * (SchoolPlan.WING_SOUTH + SchoolPlan.WING_INNER)
+	var room_x := SchoolPlan.classroom_centre_x(0)
+	for plan_seed in 40:
+		var plan := SchoolPlan.generate(plan_seed)
+		var obstacles := Obstacles.new()
+		for box: Dictionary in plan["boxes"]:
+			obstacles.add_box(box["transform"], box["size"])
+		var gates: Array[Dictionary] = []
+		gates.assign(plan["gates"])
+		check(not obstacles.touches(Vector3(0.0, 0.3, 0.0), 0.5), "the pad is clear")
+		var indoors := 0
+		for gate in gates:
+			var centre: Vector3 = gate["position"]
+			var forward: Vector3 = gate["forward"]
+			check(not obstacles.hit_along(centre - forward * 1.2, centre + forward * 1.2, 0.3), "seed %d: the way through the gate at %s is open" % [plan_seed, centre])
+			if gate.get("opening", false):
+				indoors += 1
+				# It really is a hole in a wall: just beside it is solid.
+				var right := forward.cross(Vector3.UP)
+				check(obstacles.touches(centre + right * (0.5 * gate["width"] + 0.25), 0.05), "seed %d: wall beside the opening at %s" % [plan_seed, centre])
+		check(indoors >= 5 and gates.size() - indoors >= 2, "the course has both doorways and gates in the open")
+		# A way round the whole course, with room for a 5-inch: start, entrance,
+		# corridor, classroom, window, round the back, gym window, gym door, home.
+		var route: Array[Vector3] = [
+			Vector3(0.0, 1.0, 0.0), gates[0]["position"] + Vector3(0, 0, -0.5), gates[1]["position"],
+			Vector3(0.0, 1.3, corridor_z), gates[2]["position"], Vector3(room_x, 1.2, corridor_z),
+			gates[3]["position"], Vector3(room_x + 1.0, 1.5, -22.0), gates[4]["position"],
+			Vector3(room_x + 2.2, 2.2, -30.0), Vector3(-5.0, 2.6, -32.0), gates[5]["position"] + Vector3(1.0, 0, 0),
+			Vector3(35.0, 4.4, -30.0), gates[6]["position"], Vector3(35.0, 4.0, -4.0), Vector3(32.0, 1.8, -2.0),
+			gates[7]["position"], Vector3(4.0, 1.8, -1.5), Vector3(0.0, 1.8, -3.0), gates[0]["position"] + Vector3(0, 0, -0.5),
+		]
+		var timer := RaceTimer.new()
+		timer.setup(gates, 1)
+		var clear := true
+		for i in route.size() - 1:
+			if obstacles.hit_along(route[i], route[i + 1], 0.2):
+				clear = false
+				print("    blocked between ", route[i], " and ", route[i + 1])
+			timer.advance(route[i], route[i + 1], 1.0)
+		check(clear, "seed %d: the route round the course is clear" % plan_seed)
+		check(timer.state == RaceTimer.State.FINISHED, "seed %d: flying the route counts as a lap" % plan_seed)
+	# The plan builds into a scene without trouble.
+	var holder := Node3D.new()
+	var built_obstacles := Obstacles.new()
+	var plan := SchoolPlan.generate(1)
+	var course: Array[Dictionary] = []
+	course.assign(plan["gates"])
+	var built := SchoolBuilder.build(holder, 1, plan, course, built_obstacles)
+	check(built["gate_materials"].size() == course.size(), "a marker for every gate")
+	check(built_obstacles.count() > (plan["boxes"] as Array).size(), "every box is solid, plus the free gates and trees")
+	holder.free()
 
 
 func test_hoop_crossing() -> void:

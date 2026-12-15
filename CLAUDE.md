@@ -19,8 +19,7 @@ Project name: **Propwash**.
   integrator, motor model, quad-X mixer, flight-controller PID loop, and aerodynamic forces.
   **Do NOT use Godot's built-in rigid body / Jolt physics for the drone** — we integrate our
   own state.
-- **UI / glue / level assembly:** GDScript.
-- **Build:** SCons (the `godot-cpp` standard); CMake is acceptable. Finalize in M0.
+- **UI / glue / level assembly:** GDScript. **Build:** SCons.
 
 ## Build & run
 
@@ -77,7 +76,8 @@ per-platform library names).
 - `godot/input/` — `StickMapper` (raw controller axes/buttons → calibrated channels, saved
   per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
 - `godot/world/` — game logic around the flight, no physics: `CourseGenerator` (seeded
-  gates), `RoomCourse` + `RoomBuilder` (indoor 3 m room, hoops, boxes), `RaceTimer`,
+  gates), `RoomCourse` + `RoomBuilder` (3 m room: hoops, boxes, landing box), `SchoolPlan`
+  + `SchoolBuilder` (abandoned school, indoors and out), `RaceTimer`,
   `Obstacles` (the map's solid boxes), `WorldBuilder` (sky, lighting, map nodes, quality levels;
   shaders in `world/shaders/`). All visuals and sounds are generated in code — no assets.
 - `godot/audio/drone_audio.gd` — generated motor, wind and cue sounds.
@@ -137,14 +137,12 @@ order follows Betaflight (1 rear right, 2 front right, 3 rear left, 4 front left
 ## Constraints / non-goals (v1)
 
 No GPS / position-hold / RTH. No multiplayer or networking. No web/browser build. No mobile.
-No radio-link simulation — the transmitter is read as a USB joystick (EdgeTX USB Joystick /
-HID mode).
+No radio-link simulation — the transmitter is read as a USB joystick.
 
 ## Input
 
 RadioMaster Pocket over USB in EdgeTX **USB Joystick (HID)** mode, read as a generic
-controller. Provide channel mapping + endpoint calibration + deadband, persisted. Support a
-generic gamepad fallback and keyboard for testing before hardware is connected.
+controller, with mapping, calibration and deadband persisted; gamepad and keyboard fallback.
 
 ## Workflow for Claude Code
 
@@ -161,10 +159,9 @@ Everything below is verified **on Linux only. Windows has never been built or te
 M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 by hand.
 
 - **M0–M2 — scaffold, rigid body/motors/battery/mixer, Acro flight controller:** done. The
-  5-inch motor constants are fitted to a vendor thrust-stand point; inertia, rotor inertia,
-  current limit and battery values are estimates. Not modelled: feedforward jitter
-  reduction, dynamic notch / RPM filters, dynamic idle, throttle curve. Known gap: the loop
-  tolerates ~12× stock P/D before oscillating (no sensor/ESC delay or noise modelled).
+  5-inch motor constants are fitted to a vendor thrust-stand point; the rest are estimates.
+  Not modelled: feedforward jitter reduction, dynamic notch / RPM filters, dynamic idle,
+  throttle curve. Known gap: the loop tolerates ~12× stock P/D (no sensor/ESC delay).
 - **M3 — input:** mapping, wizard, calibration, deadband, per-device persistence; flown
   with a real RadioMaster Pocket. Godot on Linux treats the Pocket as a gamepad (axes
   reordered, throttle a 0..1 trigger axis, channels 7–8 dropped) and an axis reads 0 until
@@ -176,9 +173,8 @@ M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 
 - **M5 — aerodynamics:** rotor + body drag, ground effect (capped ×1.2), per-rotor prop
   wash, thrust falling with airspeed. All coefficients are **estimates**; top speed ≈ 180
   km/h (5-inch), 55 km/h (whoop). Steady wind exists in the core but has no UI.
-- **M6 — maps and modes:** seeded gate course, lap/split/best timing (`user://times.cfg`,
-  per course and drone), free fly or time trial (F3), OSD.
-- **Graphics pass:** all generated; three quality levels (F4), about 170 / 125 / 65 fps.
+- **M6 — maps and modes:** seeded gate course, lap/split/best timing (`user://times.cfg`),
+  free fly or time trial, OSD. Graphics: all generated; three quality levels (F4).
 - **Collisions and surface effects:** the map's boxes (`Obstacles`) are sent to the core
   (`SimCore.add_obstacle_box`); the craft is five spheres (rotor guards + centre) and
   bounces with impulses at the contact point (`collision.*`, presets' `collision` block).
@@ -194,10 +190,13 @@ M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 
   gyro offset + noise, motor mismatch, off-centre weight, gusts (×0.15 in the room), own
   downwash near the ground. Each flight draws its direction from a random seed (`seed` ≠ 0
   fixes it); strength 0 is bit-identical to the perfect craft. **Sizes are estimates.**
-- **M8 — polish (in progress):** done: indoor room course (3 m × 3 m × 2.5 m, 3–6 hoops of
-  50–60 cm on stacks of 30 cm boxes; a scripted autopilot flew timed laps on four layouts), generated audio (not yet listened to by anyone), main
-  menu, `CREDITS.md`, export presets, **packaged Linux build** (`tools/package.sh`; the
-  packaged program was started and shows the scene, but was not flown). **Not done:** the
-  Windows library and package (need a Windows machine: no cross-compiler here), and no CC0
-  assets were sourced — everything is still generated.
+- **Places** (`place` in `main.gd`, F3): field (loop of gates); room (3 m × 3 m × 2.5 m,
+  3–6 hoops of 50–60 cm on 30 cm boxes: a winding course that ends by landing on a marked
+  box, `RaceTimer.finish_by_landing`); abandoned school (fixed buildings, 8-gate course
+  through doorways and windows; the seed moves clutter and fallen roof panels). A scripted
+  autopilot flew the room on six layouts and one lap of the school.
+- **M8 — polish (in progress):** done: generated audio (not yet listened to by anyone),
+  main menu, `CREDITS.md`, **packaged Linux build** (`tools/package.sh`; started, not
+  flown). **Not done:** the Windows library and package (need a Windows machine), and no
+  CC0 assets were sourced — everything is still generated.
 - License: MIT.

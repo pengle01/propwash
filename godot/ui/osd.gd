@@ -78,9 +78,15 @@ func show_race(timer: RaceTimer) -> void:
 		RaceTimer.State.RUNNING:
 			_timer.text = RaceTimer.format_time(timer.elapsed_s())
 			var gate_number := gate_count if timer.next_gate == 0 else timer.next_gate
-			_race.text = "Lap %d/%d   gate %d/%d   lap %s   best %s" % [
-				timer.lap + 1, timer.laps, gate_number, gate_count,
-				RaceTimer.format_time(timer.current_lap_s()), RaceTimer.format_time(timer.best_lap_s)]
+			if timer.awaiting_landing:
+				_race.text = "LAND ON THE MARKED BOX   best %s" % RaceTimer.format_time(timer.best_total_s)
+			elif timer.finish_by_landing:
+				_race.text = "Hoop %d/%d, then land on the box   best %s" % [
+					gate_number, gate_count, RaceTimer.format_time(timer.best_total_s)]
+			else:
+				_race.text = "Lap %d/%d   gate %d/%d   lap %s   best %s" % [
+					timer.lap + 1, timer.laps, gate_number, gate_count,
+					RaceTimer.format_time(timer.current_lap_s()), RaceTimer.format_time(timer.best_lap_s)]
 		RaceTimer.State.FINISHED:
 			_timer.text = RaceTimer.format_time(timer.elapsed_s())
 			_race.text = "FINISHED   best lap %s   best run %s" % [

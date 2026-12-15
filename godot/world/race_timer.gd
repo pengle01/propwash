@@ -7,6 +7,9 @@ extends RefCounted
 # The clock starts when gate 0 (the start/finish line) is first crossed. A lap
 # ends when gate 0 is crossed again after every other gate. Gates flown out of
 # order, backwards or outside the opening do not count.
+#
+# A course can instead end with a landing (`finish_by_landing`): it is flown
+# once, and after the last gate the clock runs until landed() is called.
 
 signal gate_passed(index: int, split_s: float, delta_s: float) # delta against the best lap; NAN if none
 signal lap_finished(lap: int, lap_s: float, is_best: bool)
@@ -28,11 +31,14 @@ var splits: Array[float] = [] # this lap, time at each gate after the start line
 var best_lap_s := INF
 var best_splits: Array[float] = []
 var best_total_s := INF
+var finish_by_landing := false
+var awaiting_landing := false # every gate is passed; only the landing is left
 
 
-func setup(course: Array[Dictionary], lap_count: int) -> void:
+func setup(course: Array[Dictionary], lap_count: int, land_to_finish := false) -> void:
 	gates = course
-	laps = maxi(1, lap_count)
+	finish_by_landing = land_to_finish
+	laps = 1 if land_to_finish else maxi(1, lap_count)
 	restart()
 
 
@@ -41,6 +47,7 @@ func restart() -> void:
 	state = State.WAITING
 	next_gate = 0
 	lap = 0
+	awaiting_landing = false
 	lap_times.clear()
 	splits.clear()
 
@@ -55,7 +62,7 @@ func forget_bests() -> void:
 func advance(p0: Vector3, p1: Vector3, delta: float) -> void:
 	var frame_start := clock_s
 	clock_s += delta
-	if state == State.FINISHED or gates.is_empty():
+	if state == State.FINISHED or gates.is_empty() or awaiting_landing:
 		return
 	var cross := CourseGenerator.crossing(gates[next_gate], p0, p1)
 	if cross.is_empty() or not cross["inside"]:
@@ -73,8 +80,22 @@ func advance(p0: Vector3, p1: Vector3, delta: float) -> void:
 		splits.append(split)
 		gate_passed.emit(next_gate, split, split - best_splits[index] if index < best_splits.size() else NAN)
 		next_gate = (next_gate + 1) % gates.size()
+		if finish_by_landing and next_gate == 0:
+			awaiting_landing = true
 		return
 	# Back over the start/finish line: a lap.
+	_finish_lap(now)
+
+
+# The craft has come to rest on the landing spot; it touched down
+# `seconds_ago`. Only counts once every gate is passed.
+func landed(seconds_ago := 0.0) -> void:
+	if state == State.RUNNING and awaiting_landing:
+		awaiting_landing = false
+		_finish_lap(clock_s - seconds_ago)
+
+
+func _finish_lap(now: float) -> void:
 	var lap_s := now - lap_start_s
 	var is_best := lap_s < best_lap_s
 	if is_best:

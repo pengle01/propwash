@@ -10,6 +10,11 @@ const MODE_NAMES: Array[String] = ["Acro", "Angle", "Horizon"]
 # Mode-switch position (0 = its Acro end, 1 = middle, 2 = far end) -> flight mode.
 const SWITCH_MODES: Array[int] = [0, 2, 1]
 const START := Vector3(0.0, 0.03, 0.0)
+# Where to fly.
+const PLACE_FIELD := 0 # open field with a loop of gates
+const PLACE_ROOM := 1 # 3 m room: hoops, boxes, land on a box
+const PLACE_SCHOOL := 2 # abandoned school: indoors and out
+const PLACE_NAMES: Array[String] = ["field", "room", "school"]
 
 # Keyboard "sticks": keys are on/off, so they push a virtual stick that moves
 # at a limited speed towards a partial deflection.
@@ -53,7 +58,8 @@ var map_panel: MapPanel
 
 # Map and game mode.
 var time_trial := true
-var indoor := false # the 3 m room instead of the field
+var place := PLACE_FIELD
+var landing_time := 0.0 # seconds sitting on the landing box
 var course_seed := 1
 var gate_count := 8
 var laps := 3
@@ -140,6 +146,15 @@ func _follow_contacts(delta: float) -> void:
 	flipped_time = flipped_time + delta if resting and telemetry["tilt_deg"] > 70.0 else 0.0
 	if flipped_time > 0.6:
 		_crash("FLIPPED OVER")
+		return
+	# The room's course ends by sitting down on the marked box.
+	if time_trial and timer.awaiting_landing and world.has("landing"):
+		var guard: float = telemetry["guard_radius_m"]
+		var down: bool = resting and telemetry["tilt_deg"] < 25.0 and RoomCourse.is_on_landing(world["landing"], drone.position, guard)
+		landing_time = landing_time + delta if down else 0.0
+		if landing_time > 0.4:
+			timer.landed(landing_time)
+			sim.set_armed(false)
 
 
 # The motors stop and the craft falls where it is; the sim core carries on
@@ -301,7 +316,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		if map_panel.visible:
 			map_panel.close()
 		else:
-			map_panel.open(indoor, time_trial, course_seed, gate_count, laps, _best_times_text())
+			map_panel.open(place, time_trial, course_seed, gate_count, laps, _best_times_text())
 		return
 	if key.keycode == KEY_F5:
 		if display_panel.visible:
@@ -385,7 +400,7 @@ func _on_menu_chosen(action: String) -> void:
 	menu.hide()
 	match action:
 		"map":
-			map_panel.open(indoor, time_trial, course_seed, gate_count, laps, _best_times_text())
+			map_panel.open(place, time_trial, course_seed, gate_count, laps, _best_times_text())
 		"tuning":
 			tuning_panel.open()
 		"controller":
@@ -414,6 +429,7 @@ func _toggle_arm() -> void:
 func _reset() -> void:
 	throttle = 0.0
 	crashed = false
+	landing_time = 0.0
 	sim.reset(START)
 	last_position = START
 	timer.restart()
@@ -434,24 +450,31 @@ func _build_map() -> void:
 	if world.has("root"):
 		world["root"].queue_free()
 	var course: Array[Dictionary] = []
-	if indoor:
-		var layout := RoomCourse.generate(course_seed, gate_count)
-		world = RoomBuilder.build(self, course_seed, layout, obstacles)
-		if time_trial:
-			course.assign(layout["gates"])
-	else:
-		if time_trial:
-			course = CourseGenerator.generate(course_seed, gate_count)
-		world = WorldBuilder.build(self, course_seed, course, obstacles)
+	match place:
+		PLACE_ROOM:
+			var layout := RoomCourse.generate(course_seed, gate_count)
+			world = RoomBuilder.build(self, course_seed, layout, obstacles)
+			if time_trial:
+				course.assign(layout["gates"])
+		PLACE_SCHOOL:
+			var plan := SchoolPlan.generate(course_seed)
+			if time_trial:
+				course.assign(plan["gates"])
+			world = SchoolBuilder.build(self, course_seed, plan, course, obstacles)
+		_:
+			if time_trial:
+				course = CourseGenerator.generate(course_seed, gate_count)
+			world = WorldBuilder.build(self, course_seed, course, obstacles)
 	# The map's solid boxes go to the sim core, which bounces the craft off them.
 	sim.clear_obstacles()
 	for i in obstacles.count():
 		sim.add_obstacle_box(obstacles.box_transform(i), obstacles.box_size(i))
 	# A closed room has only faint drafts; outdoors the preset's gusts apply in full.
-	sim.ambient_air_scale = 0.15 if indoor else 1.0
+	sim.ambient_air_scale = [1.0, 0.15, 0.7][place]
 	# Indoors the room is lit by its own lamps, not by the sun.
-	(lighting["sun"] as DirectionalLight3D).visible = not indoor
-	timer.setup(course, laps)
+	(lighting["sun"] as DirectionalLight3D).visible = place != PLACE_ROOM
+	# The room's course ends with a landing instead of a lap.
+	timer.setup(course, laps, place == PLACE_ROOM)
 	timer.forget_bests()
 	_load_best_times()
 	_show_gate_progress()
@@ -483,10 +506,14 @@ func _show_gate_progress() -> void:
 	if timer.state == RaceTimer.State.RUNNING:
 		passed = timer.gates.size() if timer.next_gate == 0 else timer.next_gate
 	var next := timer.next_gate
-	if timer.state == RaceTimer.State.FINISHED or timer.gates.is_empty():
-		next = -1 # nothing to aim for: finished, or free fly
+	if timer.state == RaceTimer.State.FINISHED or timer.gates.is_empty() or timer.awaiting_landing:
+		next = -1 # no gate to aim for: finished, free fly, or only the landing is left
+	if timer.awaiting_landing:
+		passed = timer.gates.size()
+	if world.has("landing_material"):
+		RoomBuilder.show_landing(world["landing_material"], timer.awaiting_landing)
 	# Indoors the walls are pale, so hoops still to come are blue.
-	WorldBuilder.show_progress(world["gate_materials"], next, passed, Color(0.1, 0.3, 0.85) if indoor else WorldBuilder.GATE_IDLE)
+	WorldBuilder.show_progress(world["gate_materials"], next, passed, Color(0.1, 0.3, 0.85) if place == PLACE_ROOM else WorldBuilder.GATE_IDLE)
 
 
 func _connect_timer() -> void:
@@ -512,7 +539,7 @@ func _connect_timer() -> void:
 
 # Best times are kept per course (seed, gates, laps) and per drone.
 func _times_section() -> String:
-	return "%s_%d_%d_%d" % ["room" if indoor else "course", course_seed, _gate_count(), laps]
+	return "%s_%d_%d_%d" % [["course", "room2", "school"][place], course_seed, _gate_count(), timer.laps]
 
 
 func _load_best_times() -> void:
@@ -548,8 +575,11 @@ func _best_times_text() -> String:
 
 # Gates on the current course: the room holds fewer than the field.
 func _gate_count() -> int:
-	if indoor:
-		return clampi(gate_count, RoomCourse.MIN_HOOPS, RoomCourse.MAX_HOOPS)
+	match place:
+		PLACE_ROOM:
+			return clampi(gate_count, RoomCourse.MIN_HOOPS, RoomCourse.MAX_HOOPS)
+		PLACE_SCHOOL:
+			return SchoolPlan.generate(course_seed)["gates"].size() if timer.gates.is_empty() else timer.gates.size()
 	return gate_count
 
 
@@ -557,7 +587,8 @@ func _load_map_settings() -> void:
 	var file := ConfigFile.new()
 	file.load(SETTINGS_PATH)
 	time_trial = bool(file.get_value("map", "time_trial", true))
-	indoor = bool(file.get_value("map", "indoor", false))
+	# Older settings only knew "indoor".
+	place = clampi(int(file.get_value("map", "place", PLACE_ROOM if bool(file.get_value("map", "indoor", false)) else PLACE_FIELD)), 0, 2)
 	course_seed = int(file.get_value("map", "seed", 1))
 	gate_count = clampi(int(file.get_value("map", "gates", 8)), 3, 40)
 	laps = clampi(int(file.get_value("map", "laps", 3)), 1, 20)
@@ -568,15 +599,17 @@ func _save_map_settings() -> void:
 	var file := ConfigFile.new()
 	file.load(SETTINGS_PATH)
 	file.set_value("map", "time_trial", time_trial)
-	file.set_value("map", "indoor", indoor)
+	file.set_value("map", "place", place)
+	if file.has_section_key("map", "indoor"):
+		file.erase_section_key("map", "indoor")
 	file.set_value("map", "seed", course_seed)
 	file.set_value("map", "gates", gate_count)
 	file.set_value("map", "laps", laps)
 	file.save(SETTINGS_PATH)
 
 
-func _on_map_chosen(new_indoor: bool, new_time_trial: bool, new_seed: int, new_gates: int, new_laps: int) -> void:
-	indoor = new_indoor
+func _on_map_chosen(new_place: int, new_time_trial: bool, new_seed: int, new_gates: int, new_laps: int) -> void:
+	place = clampi(new_place, 0, 2)
 	time_trial = new_time_trial
 	course_seed = new_seed
 	gate_count = clampi(new_gates, 3, 40)
@@ -586,7 +619,7 @@ func _on_map_chosen(new_indoor: bool, new_time_trial: bool, new_seed: int, new_g
 	_build_map()
 	_reset()
 	map_panel.close()
-	if indoor and drone_size > 0.6:
+	if place == PLACE_ROOM and drone_size > 0.6:
 		_say("This room is sized for the tinywhoop: choose it with F2.")
 
 
@@ -641,7 +674,7 @@ func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 		"R: restart   N: new random map   C: camera   G: controller on/off   H: hide this",
 		"F5: display and latency   L: timing overlay   T: physics rate   F: fps cap   V: v-sync   F11: fullscreen",
 		"F4: graphics quality (%s)   I: integrator   Esc: menu" % WorldBuilder.QUALITY_NAMES[graphics_quality],
-		"%s   seed %d%s" % ["room" if indoor else "field", course_seed, "   %d gates, %d laps" % [_gate_count(), laps] if time_trial else "   free fly"],
+		"%s   seed %d%s" % [PLACE_NAMES[place], course_seed, "   %d gates, %d laps" % [_gate_count(), laps] if time_trial else "   free fly"],
 	]
 	hud.text = "\n".join(lines)
 

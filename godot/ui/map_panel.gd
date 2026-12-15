@@ -4,7 +4,7 @@ extends PanelContainer
 # Map and game mode: free fly or a time trial on a gate course built from a
 # seed. The same seed and gate count always give the same course.
 
-signal apply_requested(indoor: bool, time_trial: bool, course_seed: int, gate_count: int, laps: int)
+signal apply_requested(place: int, time_trial: bool, course_seed: int, gate_count: int, laps: int) # place: see main.gd
 signal closed
 
 var _mode: OptionButton
@@ -45,7 +45,8 @@ func _ready() -> void:
 	_place = OptionButton.new()
 	_place.focus_mode = Control.FOCUS_NONE
 	_place.add_item("Field (outdoors)")
-	_place.add_item("Room 3 m x 3 m (hoops and boxes)")
+	_place.add_item("Room 3 m x 3 m (hoops, boxes, land on a box)")
+	_place.add_item("Abandoned school (indoors and out)")
 	grid.add_child(_place)
 	grid.add_child(_text("Game mode"))
 	_mode = OptionButton.new()
@@ -54,8 +55,8 @@ func _ready() -> void:
 	_mode.add_item("Time trial")
 	grid.add_child(_mode)
 	_seed = _number(grid, "Map seed", 0.0, 999999.0)
-	_gates = _number(grid, "Gates (room: 3 to 6 hoops)", 3.0, 40.0)
-	_laps = _number(grid, "Laps (time trial)", 1.0, 20.0)
+	_gates = _number(grid, "Gates (field), hoops (room: 3 to 6)", 3.0, 40.0)
+	_laps = _number(grid, "Laps (field and school)", 1.0, 20.0)
 
 	_bests = _text("")
 	root.add_child(_bests)
@@ -65,12 +66,12 @@ func _ready() -> void:
 	root.add_child(buttons)
 	_button(buttons, "Random seed", func() -> void: _seed.value = randi() % 100000)
 	_button(buttons, "Build map", func() -> void:
-		apply_requested.emit(_place.selected == 1, _mode.selected == 1, int(_seed.value), int(_gates.value), int(_laps.value)))
+		apply_requested.emit(_place.selected, _mode.selected == 1, int(_seed.value), int(_gates.value), int(_laps.value)))
 	_button(buttons, "Close (F3)", close)
 
 
-func open(indoor: bool, time_trial: bool, course_seed: int, gate_count: int, laps: int, bests: String) -> void:
-	_place.select(1 if indoor else 0)
+func open(place: int, time_trial: bool, course_seed: int, gate_count: int, laps: int, bests: String) -> void:
+	_place.select(place)
 	_mode.select(1 if time_trial else 0)
 	_seed.set_value_no_signal(course_seed)
 	_gates.set_value_no_signal(gate_count)

@@ -14,7 +14,8 @@ const BOX_COLORS: Array[Color] = [
 
 
 # Returns { "root": Node3D, "gate_materials": Array[ShaderMaterial],
-# "bounds": AABB (the inside of the room), "indoor": true }.
+# "bounds": AABB (the inside of the room), "landing": Vector3 (centre of the
+# landing box's top), "landing_material": StandardMaterial3D (its marking) }.
 static func build(parent: Node3D, world_seed: int, layout: Dictionary, obstacles: Obstacles) -> Dictionary:
 	obstacles.clear()
 	var root := Node3D.new()
@@ -102,7 +103,31 @@ static func build(parent: Node3D, world_seed: int, layout: Dictionary, obstacles
 	var gates: Array = layout["gates"]
 	for i in gates.size():
 		gate_materials.append(_add_hoop(root, gates[i], i, obstacles))
-	return {"root": root, "gate_materials": gate_materials, "bounds": room, "indoor": true}
+	# The landing box: a marked plate on its top.
+	var landing: Vector3 = layout["landing"]
+	var plate := StandardMaterial3D.new()
+	plate.emission_enabled = true
+	show_landing(plate, false)
+	WorldBuilder._add_plain_box(root, Transform3D(Basis.IDENTITY, landing + Vector3(0.0, 0.003, 0.0)), Vector3(0.3, 0.006, 0.3), plate)
+	var cross := WorldBuilder._material(Color(0.95, 0.95, 0.9))
+	for turn: float in [0.25 * PI, -0.25 * PI]:
+		WorldBuilder._add_plain_box(root, Transform3D(Basis(Vector3.UP, turn), landing + Vector3(0.0, 0.007, 0.0)), Vector3(0.3, 0.002, 0.03), cross)
+	var sign := Label3D.new()
+	sign.text = "LAND"
+	sign.font_size = 48
+	sign.pixel_size = 0.0016
+	sign.outline_size = 12
+	sign.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	sign.position = landing + Vector3(0.0, 0.35, 0.0)
+	root.add_child(sign)
+	return {"root": root, "gate_materials": gate_materials, "bounds": room, "landing": landing, "landing_material": plate}
+
+
+# The landing plate: green, and glowing once it is what the pilot is aiming for.
+static func show_landing(plate: StandardMaterial3D, is_next: bool) -> void:
+	plate.albedo_color = Color(1.0, 0.45, 0.02) if is_next else Color(0.15, 0.6, 0.25)
+	plate.emission = plate.albedo_color
+	plate.emission_energy_multiplier = 1.6 if is_next else 0.15
 
 
 # A ring standing upright, facing along the gate's flying direction. For the

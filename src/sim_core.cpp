@@ -241,6 +241,7 @@ Dictionary SimCore::get_telemetry() const {
 	d["impact_speed_m_s"] = impact_last_frame_; // fastest hit, speed into the surface
 	d["touching"] = touching_last_frame_;
 	d["crash_speed_m_s"] = params.collision.crash_speed_m_s;
+	d["guard_radius_m"] = params.collision.guard_radius_m > 0.0 ? params.collision.guard_radius_m : 1.2 * params.motor.prop_radius_m;
 	const propwash::Vec3 up = propwash::rotate(s.body.orientation, { 0.0, 1.0, 0.0 });
 	d["tilt_deg"] = Math::rad_to_deg(std::acos(std::clamp(up.y, -1.0, 1.0))); // the real tilt, 0..180
 	return d;
