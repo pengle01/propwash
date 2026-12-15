@@ -51,9 +51,8 @@ godot --headless --path godot -s res://tests/test_input.gd
 # Other GDScript tests: course/room/timer/crash, latency estimate, generated sounds
 godot --headless --path godot -s res://tests/test_course.gd   # also test_latency.gd, test_audio.gd
 
-# Packaged builds (needs Godot export templates; see README "Packaging")
-scons platform=linux target=template_release
-godot --headless --path godot --export-release "Linux" ../dist/linux/propwash.x86_64
+# Packaged Linux build into dist/ (needs Godot export templates; see README "Packaging")
+tools/package.sh
 
 # Run: open the Godot project in the editor, or
 godot --path godot/
@@ -185,8 +184,10 @@ M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 
   stick-to-screen figure is an **estimate** (frame, sim, render measured; v-sync wait and
   scan-out modelled; radio, USB, monitor response excluded). No hardware measurement yet.
 - **M8 — polish (in progress):** done: indoor room course (3 m × 3 m × 2.5 m, 3–6 hoops of
-  50–60 cm on stacks of 30 cm boxes, walls and ceiling are crashes), generated audio (not
-  yet listened to by anyone), main menu, `CREDITS.md`, export presets. **Not done:**
-  packaged builds (export templates not installed; Windows library not built), and no CC0
+  50–60 cm on stacks of 30 cm boxes, walls and ceiling are crashes; a scripted autopilot
+  flew timed laps on three layouts), generated audio (not yet listened to by anyone), main
+  menu, `CREDITS.md`, export presets, **packaged Linux build** (`tools/package.sh`; the
+  packaged program was started and shows the scene, but was not flown). **Not done:** the
+  Windows library and package (need a Windows machine: no cross-compiler here), and no CC0
   assets were sourced — everything is still generated.
 - License: MIT.

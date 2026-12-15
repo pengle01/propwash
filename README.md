@@ -146,17 +146,22 @@ sources and licenses are listed in `ASSETS.md`.
 
 Packaged builds need Godot's export templates for the same version as the editor (in the
 editor: Editor > Manage Export Templates) and a release build of the simulation library for
-each system, built on that system:
+each system, built on that system.
+
+**Linux** (tried, works): one script builds the library, exports the game and makes
+`dist/propwash-linux-x86_64.tar.gz`, with the licence, the credits and a short how-to-run
+note inside:
 
 ```bash
-# Linux
-scons platform=linux target=template_release
-godot --headless --path godot --export-release "Linux" ../dist/linux/propwash.x86_64
+tools/package.sh
+```
 
-# Windows (Developer Command Prompt)
+**Windows** (not tried yet), from a Developer Command Prompt:
+
+```bat
 scons platform=windows target=template_release
+godot --headless --path godot --import
 godot --headless --path godot --export-release "Windows" ../dist/windows/propwash.exe
 ```
 
-Ship the whole `dist/<system>` folder together with `LICENSE` and `CREDITS.md`. This has
-not been tried yet on either system.
+Then ship the whole `dist/windows` folder together with `LICENSE` and `CREDITS.md`.
