@@ -156,7 +156,8 @@ controller, with mapping, calibration and deadband persisted; gamepad and keyboa
 ## Status
 
 Everything below is verified **on Linux only. Windows has never been built or tested.**
-M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 by hand.
+M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 by hand, and
+briefly tried bouncing and ceiling/wall suction and heard the sound (not extensively).
 
 - **M0–M2 — scaffold, rigid body/motors/battery/mixer, Acro flight controller:** done. The
   5-inch motor constants are fitted to a vendor thrust-stand point; the rest are estimates.
@@ -195,8 +196,7 @@ M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 
   box, `RaceTimer.finish_by_landing`); abandoned school (fixed buildings, 8-gate course
   through doorways and windows; the seed moves clutter and fallen roof panels). A scripted
   autopilot flew the room on six layouts and one lap of the school.
-- **M8 — polish (in progress):** done: generated audio (not yet listened to by anyone),
-  main menu, `CREDITS.md`, **packaged Linux build** (`tools/package.sh`; started, not
+- **M8 — polish (in progress):** done: generated audio, main menu, `CREDITS.md`, **packaged Linux build** (`tools/package.sh`; started, not
   flown). **Not done:** the Windows library and package (need a Windows machine), and no
   CC0 assets were sourced — everything is still generated.
 - License: MIT.
