@@ -35,31 +35,73 @@ ability to read, modify, and extend the flight model.
 
 ## Requirements
 
-- Godot 4.x
-- A C++ toolchain (MSVC on Windows; GCC/Clang on Linux) and SCons (or CMake)
+- Godot 4.6.3-stable (the standard version, not .NET)
+- A C++ toolchain (MSVC on Windows; GCC or Clang on Linux), Python 3 and SCons
+- Git
 - A RadioMaster Pocket (or any USB gamepad) — keyboard works for testing
 - Windows 10+ or a modern Linux distro
 
 ## Building
 
-> Commands are finalized in milestone M0; see `CLAUDE.md`.
+The first build compiles the Godot bindings and takes several minutes.
+
+### Linux
 
 ```bash
-git clone <repo-url>
+git clone --recursive https://github.com/pengle01/propwash.git
 cd propwash
-git submodule update --init --recursive
-
-# Linux (debug)
 scons platform=linux target=template_debug
-
-# Windows (Developer Command Prompt, debug)
-scons platform=windows target=template_debug
-
-# Unit tests for the simulation core (no Godot needed)
-scons tests
+godot --headless --path godot --import
+godot --path godot
 ```
 
-Then open the Godot project in the editor to run.
+### Windows
+
+**Not tried yet.** The code has only been built with GCC on Linux, and Microsoft's compiler
+is stricter about some things, so the first build may stop on an error or two.
+
+Install:
+
+1. **Visual Studio 2022** (the free Community edition) with the "Desktop development with
+   C++" workload.
+2. **Python 3**, then SCons: `pip install scons`
+3. **Git for Windows.**
+4. **Godot 4.6.3-stable.** Put `godot.exe` on your PATH, or use its full path below.
+
+Open "x64 Native Tools Command Prompt for VS 2022" from the Start menu, then:
+
+```bat
+git clone --recursive https://github.com/pengle01/propwash.git
+cd propwash
+scons platform=windows target=template_debug
+godot --headless --path godot --import
+godot --path godot
+```
+
+The build should produce `godot\bin\propwash.windows.template_debug.x86_64.dll`.
+
+Windows may report the radio's axes in a different order than Linux does, so run the
+controller setup (**F1**) again there.
+
+### Both systems
+
+If you cloned without `--recursive`, fetch the bindings before building:
+
+```bash
+git submodule update --init --recursive
+```
+
+Tests (the first needs no Godot; the others run headless):
+
+```bash
+scons tests
+godot --headless --path godot -s res://tests/test_input.gd
+godot --headless --path godot -s res://tests/test_course.gd
+godot --headless --path godot -s res://tests/test_latency.gd
+godot --headless --path godot -s res://tests/test_audio.gd
+```
+
+To make a build to hand out, see [Packaging](#packaging).
 
 ## Controls (RadioMaster Pocket)
 
@@ -189,12 +231,13 @@ note inside:
 tools/package.sh
 ```
 
-**Windows** (not tried yet), from a Developer Command Prompt:
+**Windows** (not tried yet), from the "x64 Native Tools Command Prompt for VS 2022":
 
 ```bat
 scons platform=windows target=template_release
 godot --headless --path godot --import
+mkdir dist\windows
 godot --headless --path godot --export-release "Windows" ../dist/windows/propwash.exe
 ```
 
-Then ship the whole `dist/windows` folder together with `LICENSE` and `CREDITS.md`.
+Then ship the whole `dist\windows` folder together with `LICENSE` and `CREDITS.md`.
