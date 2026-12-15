@@ -81,6 +81,18 @@ struct AeroParams {
 	double ground_effect_strength = 1.0; // 0 = off, 1 = as computed
 	double ground_effect_max = 1.2; // measured near 1.2 at half a radius
 
+	// Ceiling effect: close under a surface a rotor is starved of air from
+	// above and pulls harder, which sucks the craft up against a ceiling.
+	// Thrust multiplier 1 / (1 - (R / 2z)^2), z = distance from the rotor to the
+	// surface along its axis, capped at `ceiling_effect_max`. An estimate,
+	// shaped so that a craft touching a ceiling has to cut throttle to drop.
+	double ceiling_effect_strength = 0.0; // 0 = off, 1 = as computed
+	double ceiling_effect_max = 1.5;
+	// Wall effect: a rotor beside a wall is drawn towards it, with a force of
+	// 0.125 * (R / d)^2 of its thrust (d = distance to the wall), at most 0.1.
+	// An estimate.
+	double wall_effect_strength = 0.0; // 0 = off, 1 = as computed
+
 	// Prop wash: descending through its own wake, each rotor loses some thrust
 	// and that thrust fluctuates, independently per rotor.
 	double prop_wash_strength = 1.0; // overall slider, 0 = off
@@ -88,6 +100,18 @@ struct AeroParams {
 	double prop_wash_amplitude = 0.3; // RMS thrust fluctuation at the centre of the band, 0..1
 	double prop_wash_min_hz = 5.0; // fluctuation frequency band
 	double prop_wash_max_hz = 40.0;
+};
+
+// How the craft meets solid things (see collision.h).
+struct CollisionParams {
+	// Radius of the sphere around each rotor (prop guard, or the prop) and at
+	// the centre. 0 = 1.2 times the prop radius.
+	double guard_radius_m = 0.0;
+	double restitution = 0.3; // share of the approach speed returned by a bounce, 0..1
+	double friction = 0.4; // sliding friction against a surface
+	// A hit faster than this (speed into the surface) ends the flight: the
+	// game's rule for "crashed", not physics.
+	double crash_speed_m_s = 5.0;
 };
 
 // Imperfections of a real craft and of the air (see flaws.h). `strength`
@@ -126,6 +150,7 @@ struct DroneParams {
 	bool reaction_includes_rotor_accel = true;
 	AeroParams aero;
 	FlawParams flaws;
+	CollisionParams collision;
 	FcConfig fc; // flight-controller tune
 	StandPoint stand_point;
 };

@@ -41,6 +41,16 @@
     "ocv_soc": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
     "ocv_volts_per_cell": [3.27, 3.69, 3.73, 3.77, 3.80, 3.84, 3.87, 3.95, 4.02, 4.11, 4.20]
   },
+  "collision": {
+    "notes": [
+      "How the craft meets solid things. ESTIMATES; see the 5-inch preset.",
+      "Prop guards and almost no weight: a whoop bounces off most things and keeps flying."
+    ],
+    "guard_radius_m": 0.02,
+    "restitution": 0.45,
+    "friction": 0.3,
+    "crash_speed_m_s": 6.0
+  },
   "imperfections": {
     "notes": [
       "What makes a real craft drift. All ESTIMATES; see the 5-inch preset for what each one means.",
@@ -64,6 +74,9 @@
     "body_drag_area_m2": [0.002, 0.005, 0.002],
     "ground_effect_strength": 1.0,
     "ground_effect_max": 1.2,
+    "ceiling_effect_strength": 1.0,
+    "ceiling_effect_max": 1.5,
+    "wall_effect_strength": 1.0,
     "prop_wash_strength": 1.0,
     "prop_wash_mean_loss": 0.2,
     "prop_wash_amplitude": 0.2,

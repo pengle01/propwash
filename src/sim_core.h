@@ -2,6 +2,7 @@
 
 #include <array>
 #include <memory>
+#include <vector>
 
 #include <godot_cpp/classes/node.hpp>
 #include <godot_cpp/variant/dictionary.hpp>
@@ -87,6 +88,13 @@ public:
 	void set_ambient_air_scale(double scale);
 	double get_ambient_air_scale() const { return ambient_air_scale_; }
 
+	// The solid boxes of the map (walls, bars, trunks...), which the craft
+	// bounces off. `box` places the box's centre and axes; `size` is its full
+	// extent along those axes. They stay until cleared, across resets and presets.
+	void clear_obstacles();
+	void add_obstacle_box(const Transform3D &box, const Vector3 &size);
+	int get_obstacle_count() const { return static_cast<int>(boxes_.size()); }
+
 private:
 	std::unique_ptr<propwash::FlightSim> craft_;
 	propwash::FixedStepLoop loop_;
@@ -98,6 +106,15 @@ private:
 	propwash::FlightMode mode_ = propwash::FlightMode::Acro;
 	propwash::RcInput sticks_;
 	int steps_last_frame_ = 0;
+
+	struct Box {
+		propwash::Vec3 centre;
+		propwash::Quat orientation;
+		propwash::Vec3 size;
+	};
+	std::vector<Box> boxes_;
+	double impact_last_frame_ = 0.0; // fastest hit during the last advance(), m/s
+	bool touching_last_frame_ = false;
 };
 
 } // namespace godot

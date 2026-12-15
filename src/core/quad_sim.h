@@ -25,6 +25,8 @@ struct SimState {
 	double time_s = 0.0;
 	bool on_ground = false;
 	AeroTelemetry aero;
+	double impact_speed_m_s = 0.0; // fastest approach into a surface or the ground this step
+	int contacts = 0; // spheres touching a solid box this step
 	Vec3 gust_world; // moving air this step (turbulence), m/s, on top of the steady wind
 };
 
@@ -56,6 +58,9 @@ public:
 	double ground_height_m = 0.0;
 
 	Vec3 wind_world; // steady wind, m/s (world frame)
+
+	// Solid boxes the craft can touch (see collision.h). Empty = open air.
+	CollisionWorld world;
 
 	// This flight's imperfections (unit draws; sizes come from the parameters)
 	// and the seed of its gusts. reset() restarts the gusts from `flight_seed`.

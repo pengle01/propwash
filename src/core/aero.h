@@ -25,6 +25,20 @@ public:
 	void apply(const ContributorContext &context, Wrench &wrench, AeroTelemetry &telemetry) override;
 };
 
+// Extra thrust close under a ceiling, and a pull towards a wall beside a
+// rotor. Both read the solid boxes of the collision world.
+class SurfaceEffectContributor : public ForceContributor {
+public:
+	void apply(const ContributorContext &context, Wrench &wrench, AeroTelemetry &telemetry) override;
+};
+
+// Thrust multiplier at `distance_m` below a ceiling: 1 / (1 - (R / 2z)^2),
+// capped at `max_factor`.
+double ceiling_effect_factor(double distance_m, double radius_m, double max_factor);
+
+// Share of a rotor's thrust that pulls it towards a wall `distance_m` away.
+double wall_effect_fraction(double distance_m, double radius_m);
+
 // Thrust multiplier at height `height_m` above the ground for a rotor of
 // radius `radius_m`: 1 / (1 - (R / 4z)^2), capped at `max_factor`.
 double ground_effect_factor(double height_m, double radius_m, double max_factor);

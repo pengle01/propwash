@@ -64,7 +64,8 @@ per-platform library names).
 ## Layout
 
 - `src/core/` — engine-free sim: maths, rigid body + integrators, motor, battery, mixer,
-  force contributors (`aero.*`: drag, ground effect, prop wash), imperfections (`flaws.*`),
+  force contributors (`aero.*`: drag, ground/ceiling/wall effect, prop wash), solid boxes
+  and bouncing (`collision.*`), imperfections (`flaws.*`),
   `QuadSim`, flight controller (rates, filters, PID), `FlightSim` (controller + physics +
   sensor errors), fixed-step loop, preset loader. **No Godot includes here.**
 - `src/` — the Godot bridge (`SimCore` node): owns the fixed-step loop and interpolation.
@@ -77,7 +78,7 @@ per-platform library names).
   per device in `user://input.cfg`) and `MappingWizard` (move-the-stick detection).
 - `godot/world/` — game logic around the flight, no physics: `CourseGenerator` (seeded
   gates), `RoomCourse` + `RoomBuilder` (indoor 3 m room, hoops, boxes), `RaceTimer`,
-  `Obstacles` (crash test), `WorldBuilder` (sky, lighting, map nodes, quality levels;
+  `Obstacles` (the map's solid boxes), `WorldBuilder` (sky, lighting, map nodes, quality levels;
   shaders in `world/shaders/`). All visuals and sounds are generated in code — no assets.
 - `godot/audio/drone_audio.gd` — generated motor, wind and cue sounds.
 - `godot/ui/` — controller setup (F1), live tuning (F2), map and game mode (F3), display
@@ -122,6 +123,8 @@ order follows Betaflight (1 rear right, 2 front right, 3 rear left, 4 front left
 - Aerodynamics v1: linear + quadratic drag, thrust falling with airspeed, ground effect,
   per-rotor prop wash (uncorrelated thrust noise gated by descent rate; strength slider).
 - Imperfections: sensor errors enter in `FlightSim::step`, airframe and gusts in `QuadSim`.
+- Contacts are resolved in `QuadSim::step` after the integrator (all touching spheres solved
+  together); surface effects are force contributors that ray-cast the same boxes.
 
 ## Code style
 
@@ -163,37 +166,36 @@ M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 
   reduction, dynamic notch / RPM filters, dynamic idle, throttle curve. Known gap: the loop
   tolerates ~12× stock P/D before oscillating (no sensor/ESC delay or noise modelled).
 - **M3 — input:** mapping, wizard, calibration, deadband, per-device persistence; flown
-  with a real RadioMaster Pocket. Godot quirks on Linux: the Pocket is treated as a gamepad
-  (axes reordered, throttle a 0..1 trigger axis, channels 7–8 dropped), and an axis reads 0
-  until it first moves — an unreported throttle reads as zero. An unconfigured controller
-  opens the wizard automatically.
-- **M4 — Angle & Horizon, tuning UI, presets:** Angle/Horizon use the sim's true attitude
-  (no estimator); yaw stays a body rate. Mode switch: Acro end / middle = Horizon / far end
-  = Angle. Tuning panel (F2) edits the preset live via `SimCore.apply_preset_json`; profiles
+  with a real RadioMaster Pocket. Godot on Linux treats the Pocket as a gamepad (axes
+  reordered, throttle a 0..1 trigger axis, channels 7–8 dropped) and an axis reads 0 until
+  it first moves. An unconfigured controller opens the wizard automatically.
+- **M4 — Angle & Horizon, tuning UI, presets:** Angle/Horizon use the sim's attitude (no
+  estimator); yaw stays a body rate. Mode switch: Acro end / middle = Horizon / far end =
+  Angle. Tuning panel (F2) edits the preset live via `SimCore.apply_preset_json`; profiles
   save to `user://presets`. The tinywhoop preset is **all estimates**.
 - **M5 — aerodynamics:** rotor + body drag, ground effect (capped ×1.2), per-rotor prop
-  wash, thrust falling with airspeed. All coefficients are **estimates** (presets'
-  `aerodynamics` block); top speed ≈ 180 km/h (5-inch), 55 km/h (whoop). Ground is a flat
-  plane; steady wind exists in the core but has no UI.
+  wash, thrust falling with airspeed. All coefficients are **estimates**; top speed ≈ 180
+  km/h (5-inch), 55 km/h (whoop). Steady wind exists in the core but has no UI.
 - **M6 — maps and modes:** seeded gate course, lap/split/best timing (`user://times.cfg`,
-  per course and drone), free fly or time trial (F3), OSD. Touching an obstacle is a
-  **game-rule crash** (disarm + stop; restart with R or by cycling the arm switch) checked
-  in GDScript; the flight model only knows the flat ground — no bounce or collision response.
-- **Graphics pass:** generated sky, ground, grass, trees, buildings, gates, drone models.
-  Three quality levels (F4); about 170 / 125 / 65 fps at 1080p on integrated graphics.
+  per course and drone), free fly or time trial (F3), OSD.
+- **Graphics pass:** all generated; three quality levels (F4), about 170 / 125 / 65 fps.
+- **Collisions and surface effects:** the map's boxes (`Obstacles`) are sent to the core
+  (`SimCore.add_obstacle_box`); the craft is five spheres (rotor guards + centre) and
+  bounces with impulses at the contact point (`collision.*`, presets' `collision` block).
+  Game rule in `main.gd`: a hit above `crash_speed_m_s`, or lying flipped, ends the flight.
+  Ceiling effect, wall pull and ground effect over box tops read the same boxes. **The
+  ceiling and wall formulas and all sizes are estimates.** The flat ground is still the
+  old clamp: no bounce or tipping on landing.
 - **M7 — latency:** defaults v-sync off, 240 fps cap, two swapchain images. `main.gd` runs
   first in the frame and reads the sticks right before stepping the sim. The overlay's
-  stick-to-screen figure is an **estimate** (frame, sim, render measured; v-sync wait and
-  scan-out modelled; radio, USB, monitor response excluded). No hardware measurement yet.
-- **Imperfections (drift):** presets' `imperfections` block, Flaws tab in F2. Level error
-  (Angle/Horizon), gyro offset + noise, motor thrust mismatch, off-centre weight, ambient
-  gusts (×0.15 in the room) and own downwash returning near the ground. Each flight draws
-  its direction from a random seed (`seed` ≠ 0 fixes it); strength 0 is bit-identical to
-  the perfect craft. **All sizes are estimates, not matched to a real drone.** Hands-off
-  lift-off drifts roughly 0.2–0.8 m in 3 s (whoop) and up to 1.4 m (5-inch).
+  stick-to-screen figure is an **estimate** (v-sync wait and scan-out are modelled; radio,
+  USB and monitor response are excluded). No hardware measurement yet.
+- **Imperfections (drift):** presets' `imperfections` block, Flaws tab in F2: level error,
+  gyro offset + noise, motor mismatch, off-centre weight, gusts (×0.15 in the room), own
+  downwash near the ground. Each flight draws its direction from a random seed (`seed` ≠ 0
+  fixes it); strength 0 is bit-identical to the perfect craft. **Sizes are estimates.**
 - **M8 — polish (in progress):** done: indoor room course (3 m × 3 m × 2.5 m, 3–6 hoops of
-  50–60 cm on stacks of 30 cm boxes, walls and ceiling are crashes; a scripted autopilot
-  flew timed laps on three layouts), generated audio (not yet listened to by anyone), main
+  50–60 cm on stacks of 30 cm boxes; a scripted autopilot flew timed laps on four layouts), generated audio (not yet listened to by anyone), main
   menu, `CREDITS.md`, export presets, **packaged Linux build** (`tools/package.sh`; the
   packaged program was started and shows the scene, but was not flown). **Not done:** the
   Windows library and package (need a Windows machine: no cross-compiler here), and no CC0

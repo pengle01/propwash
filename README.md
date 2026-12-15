@@ -82,9 +82,19 @@ presets, and save your own profiles.
 **Maps and time trials:** press **F3** to choose free fly or a time trial and to set the
 map seed, the number of gates and the number of laps. The same seed always builds the same
 course, so times can be compared. Fly through the orange gate next; the clock starts at the
-start gate and shows splits against your best lap. Touching a gate frame, tree or building
-is a crash: press **R**, or switch arm off and on, to restart. **N** builds a new random map
-and **H** shows the key list and debug figures.
+start gate and shows splits against your best lap. **N** builds a new random map and **H**
+shows the key list and debug figures.
+
+**Bumps and crashes:** the drone bounces off what it touches: gate frames, hoops, trees,
+buildings, walls, the ceiling, boxes. A light touch knocks it and it can fly on; where it was
+touched decides which way it tips and spins. A hit harder than the drone's crash speed (6 m/s
+into the surface for the whoop, 4 m/s for the 5-inch with its open props), or ending up on
+its side or back, ends the flight: press **R**, or switch arm off and on, to restart.
+
+**Ceilings and walls:** close under a ceiling the rotors pull harder, so the drone is sucked
+up against it and stays there until you cut the throttle; beside a wall it is drawn gently
+towards the wall. Hovering just over a box or a roof gives the same cushion as the ground.
+The strengths are estimates; they are in the Aero tab of the tuning panel.
 
 **Graphics quality:** **F4** steps through low, medium and high. Low is the fastest and is
 the one to use on a slow computer; high adds bloom, soft contact shading and smoother
@@ -103,7 +113,7 @@ every flight. The sizes are estimates, not measurements of a particular drone.
 for a small drone: a 3 m by 3 m room, 2.5 m high, with 3 to 6 hoops of 50 to 60 cm diameter
 standing on stacks of 30 cm boxes, a pillar of boxes in the middle and more in the corners.
 Fly the hoops in order, anticlockwise; the orange hoop is next. Walls, ceiling, hoops and
-boxes all count as a crash. Choose the tinywhoop first (**F2**): the room is far too small
+boxes are solid: the whoop bounces off them. Choose the tinywhoop first (**F2**): the room is far too small
 for the 5-inch. The seed changes hoop sizes, heights and where the boxes stand.
 
 **Menu and sound:** **Esc** opens the menu (it also closes any open panel). Motor, wind and

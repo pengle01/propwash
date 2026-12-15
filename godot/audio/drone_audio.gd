@@ -11,6 +11,7 @@ const MOTOR_LOOP_HZ := 400.0 # pitch of the motor loop when played at normal spe
 var _motors: Array[AudioStreamPlayer] = []
 var _wind: AudioStreamPlayer
 var _cues: AudioStreamPlayer
+var _bumps: AudioStreamPlayer
 var _gate: AudioStreamWAV
 var _lap: AudioStreamWAV
 var _crash: AudioStreamWAV
@@ -32,6 +33,8 @@ func _ready() -> void:
 	_cues = AudioStreamPlayer.new()
 	_cues.volume_db = -8.0
 	add_child(_cues)
+	_bumps = AudioStreamPlayer.new()
+	add_child(_bumps)
 	_gate = tone_stream([[880.0, 0.09]])
 	_lap = tone_stream([[880.0, 0.09], [1320.0, 0.16]])
 	_crash = crash_stream()
@@ -77,6 +80,16 @@ func lap_finished() -> void:
 
 func crashed() -> void:
 	_play(_crash)
+
+
+# A knock against something, short of a crash. `strength` 0..1.
+func bump(strength: float) -> void:
+	if _bumps.playing and _bumps.get_playback_position() < 0.08:
+		return # one knock, not a buzz, while it scrapes along a wall
+	_bumps.stream = _crash
+	_bumps.pitch_scale = 1.6
+	_bumps.volume_db = linear_to_db(clampf(0.15 + 0.6 * strength, 0.05, 0.75))
+	_bumps.play()
 
 
 func _play(stream: AudioStream) -> void:

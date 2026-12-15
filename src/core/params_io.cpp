@@ -154,11 +154,23 @@ std::vector<NumberField> aero_fields(AeroParams &a) {
 		{ "rotor_drag_coeff", &a.rotor_drag_coeff },
 		{ "ground_effect_strength", &a.ground_effect_strength },
 		{ "ground_effect_max", &a.ground_effect_max },
+		{ "ceiling_effect_strength", &a.ceiling_effect_strength },
+		{ "ceiling_effect_max", &a.ceiling_effect_max },
+		{ "wall_effect_strength", &a.wall_effect_strength },
 		{ "prop_wash_strength", &a.prop_wash_strength },
 		{ "prop_wash_mean_loss", &a.prop_wash_mean_loss },
 		{ "prop_wash_amplitude", &a.prop_wash_amplitude },
 		{ "prop_wash_min_hz", &a.prop_wash_min_hz },
 		{ "prop_wash_max_hz", &a.prop_wash_max_hz },
+	};
+}
+
+std::vector<NumberField> collision_fields(CollisionParams &c) {
+	return {
+		{ "guard_radius_m", &c.guard_radius_m },
+		{ "restitution", &c.restitution },
+		{ "friction", &c.friction },
+		{ "crash_speed_m_s", &c.crash_speed_m_s },
 	};
 }
 
@@ -363,10 +375,25 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 				r.fail("drag coefficients must not be negative");
 			} else if (a.ground_effect_strength < 0.0 || a.ground_effect_max < 1.0 || a.ground_effect_max > 3.0) {
 				r.fail("need ground_effect_strength >= 0 and 1 <= ground_effect_max <= 3");
+			} else if (a.ceiling_effect_strength < 0.0 || a.ceiling_effect_max < 1.0 || a.ceiling_effect_max > 3.0 || a.wall_effect_strength < 0.0) {
+				r.fail("need ceiling_effect_strength >= 0, 1 <= ceiling_effect_max <= 3 and wall_effect_strength >= 0");
 			} else if (a.prop_wash_strength < 0.0 || a.prop_wash_mean_loss < 0.0 || a.prop_wash_mean_loss > 1.0 || a.prop_wash_amplitude < 0.0 || a.prop_wash_amplitude > 1.0) {
 				r.fail("need prop_wash_strength >= 0 and mean loss and amplitude in [0, 1]");
 			} else if (!(a.prop_wash_min_hz > 0.0) || a.prop_wash_max_hz < a.prop_wash_min_hz) {
 				r.fail("need 0 < prop_wash_min_hz <= prop_wash_max_hz");
+			}
+		}
+	}
+
+	// Optional collision behaviour; anything left out keeps its default.
+	if (const JsonValue *collision = root.find("collision"); collision && collision->type == JsonValue::Type::Object) {
+		for (const NumberField &field : collision_fields(p.collision)) {
+			*field.value = r.number_or(*collision, field.key, *field.value);
+		}
+		if (r.error.empty()) {
+			const CollisionParams &c = p.collision;
+			if (c.guard_radius_m < 0.0 || c.restitution < 0.0 || c.restitution > 1.0 || c.friction < 0.0 || !(c.crash_speed_m_s > 0.0)) {
+				r.fail("need guard_radius_m >= 0, restitution in [0, 1], friction >= 0 and crash_speed_m_s > 0");
 			}
 		}
 	}
@@ -520,6 +547,14 @@ std::string drone_params_to_json(const DroneParams &params) {
 		o += std::string("    \"") + field.key + "\": " + num(*field.value) + ",\n";
 	}
 	o += "    \"body_drag_area_m2\": [" + num(p.aero.body_drag_area_m2.x) + ", " + num(p.aero.body_drag_area_m2.y) + ", " + num(p.aero.body_drag_area_m2.z) + "]\n  },\n";
+
+	o += "  \"collision\": {\n";
+	{
+		const std::vector<NumberField> fields = collision_fields(p.collision);
+		for (size_t i = 0; i < fields.size(); ++i) {
+			o += std::string("    \"") + fields[i].key + "\": " + num(*fields[i].value) + (i + 1 < fields.size() ? ",\n" : "\n  },\n");
+		}
+	}
 
 	o += "  \"imperfections\": {\n";
 	{

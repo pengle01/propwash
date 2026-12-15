@@ -61,6 +61,7 @@ var world := {} # from WorldBuilder.build
 var obstacles := Obstacles.new()
 var timer := RaceTimer.new()
 var crashed := false
+var flipped_time := 0.0 # seconds spent lying still on its side or back
 var last_position := START
 var camera_heading := Vector3(0.0, 0.0, -1.0)
 
@@ -119,21 +120,36 @@ func _follow_flight(delta: float) -> void:
 	if not crashed:
 		if time_trial:
 			timer.advance(last_position, position, delta)
-		if obstacles.hit_along(last_position, position, _drone_radius()):
-			_crash()
+		_follow_contacts(delta)
 	last_position = position
 
 
-func _drone_radius() -> float:
-	return 0.16 * drone_size # motors plus props, as a sphere
+# The craft bounces off what it touches (that is physics, in the sim core).
+# The game's rule on top: a hit harder than the drone's crash speed, or ending
+# up on its back, ends the flight.
+func _follow_contacts(delta: float) -> void:
+	var telemetry: Dictionary = sim.get_telemetry()
+	var impact: float = telemetry["impact_speed_m_s"]
+	var limit: float = telemetry["crash_speed_m_s"]
+	if impact > limit:
+		_crash("CRASHED")
+		return
+	if impact > 0.4:
+		audio.bump(impact / limit)
+	var resting: bool = (telemetry["on_ground"] or telemetry["touching"]) and telemetry["speed_m_s"] < 0.3
+	flipped_time = flipped_time + delta if resting and telemetry["tilt_deg"] > 70.0 else 0.0
+	if flipped_time > 0.6:
+		_crash("FLIPPED OVER")
 
 
-func _crash() -> void:
+# The motors stop and the craft falls where it is; the sim core carries on
+# with the tumble.
+func _crash(what: String) -> void:
 	crashed = true
+	flipped_time = 0.0
 	sim.set_armed(false)
-	sim.halt()
 	audio.crashed()
-	osd.say("CRASHED\nR or arm switch off and on: restart", 3600.0, Osd.BAD)
+	osd.say("%s\nR or arm switch off and on: restart" % what, 3600.0, Osd.BAD)
 
 
 func _hint(telemetry: Dictionary) -> String:
@@ -427,6 +443,10 @@ func _build_map() -> void:
 		if time_trial:
 			course = CourseGenerator.generate(course_seed, gate_count)
 		world = WorldBuilder.build(self, course_seed, course, obstacles)
+	# The map's solid boxes go to the sim core, which bounces the craft off them.
+	sim.clear_obstacles()
+	for i in obstacles.count():
+		sim.add_obstacle_box(obstacles.box_transform(i), obstacles.box_size(i))
 	# A closed room has only faint drafts; outdoors the preset's gusts apply in full.
 	sim.ambient_air_scale = 0.15 if indoor else 1.0
 	# Indoors the room is lit by its own lamps, not by the sun.
@@ -610,6 +630,8 @@ func _update_hud(sticks: Array[float], t: Dictionary) -> void:
 		"speed %5.1f m/s   altitude %6.1f m%s" % [t["speed_m_s"], t["altitude_m"], "   on ground" if t["on_ground"] else ""],
 		"air   drag %5.1f N   ground effect %+3d%%   prop wash %3d%%   gust %4.1f m/s" % [
 			t["drag_n"], roundi((t["ground_effect_factor"] - 1.0) * 100.0), roundi(t["prop_wash_level"] * 100.0), t["gust_m_s"]],
+		"surfaces   ceiling effect %+3d%%   wall pull %5.3f N   %s" % [
+			roundi((t["ceiling_effect_factor"] - 1.0) * 100.0), t["wall_pull_n"], "touching" if t["touching"] else ""],
 		"physics %d Hz (%s)   render %d fps (cap %s)   steps this frame %d" % [
 			roundi(t["tick_rate_hz"]), "RK4" if sim.integrator == 1 else "Euler",
 			roundi(Engine.get_frames_per_second()), "off" if cap == 0 else str(cap), t["steps_last_frame"]],

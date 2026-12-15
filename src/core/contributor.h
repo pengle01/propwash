@@ -5,6 +5,7 @@
 
 #include <array>
 
+#include "core/collision.h"
 #include "core/params.h"
 #include "core/rigid_body.h"
 
@@ -20,11 +21,14 @@ struct ContributorContext {
 	double ground_height_m = 0.0;
 	bool ground_present = false;
 	Vec3 wind_world; // air velocity, m/s; every effect uses velocity relative to it
+	const CollisionWorld *world = nullptr; // solid boxes near the craft (already focused), or null
 };
 
 // What the effects did this step, for the HUD and tests.
 struct AeroTelemetry {
 	double ground_effect_factor = 1.0; // mean thrust multiplier over the rotors
+	double ceiling_effect_factor = 1.0; // mean thrust multiplier from a surface overhead
+	double wall_pull_n = 0.0; // size of the pull towards nearby walls
 	double prop_wash_level = 0.0; // 0..1, mean over the rotors: how deep in the wake band
 	Vec3 drag_force_world;
 };

@@ -14,6 +14,7 @@ QuadSim::QuadSim(const DroneParams &params) {
 	// live tuning reaches them without rebuilding.
 	add_contributor(std::make_unique<DragContributor>());
 	add_contributor(std::make_unique<GroundEffectContributor>());
+	add_contributor(std::make_unique<SurfaceEffectContributor>());
 	add_contributor(std::make_unique<PropWashContributor>());
 	reset();
 }
@@ -90,6 +91,19 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 	}
 	state_.total_current_a = current_total;
 
+	// The boxes that matter this step: within reach of the craft's spheres
+	// and of the surface effects' rays.
+	const CollisionParams &collision = params_.collision;
+	const double guard_radius = collision.guard_radius_m > 0.0 ? collision.guard_radius_m : 1.2 * params_.motor.prop_radius_m;
+	double arm = 0.0;
+	for (const RotorMount &rotor : params_.rotors) {
+		arm = std::max(arm, length(rotor.position));
+	}
+	const bool solid_world = world.size() > 0;
+	if (solid_world) {
+		world.focus(body.position, arm + std::max(guard_radius, 4.0 * params_.motor.prop_radius_m) + length(body.velocity) * dt + 0.01);
+	}
+
 	Wrench wrench;
 	wrench.force_world = rotate(body.orientation, up * thrust_total) + Vec3{ 0.0, -gravity_m_s2 * mass_.mass_kg, 0.0 };
 	wrench.torque_body = torque_body;
@@ -105,6 +119,7 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 		context.ground_present = ground_enabled;
 		context.ground_height_m = ground_height_m;
 		context.wind_world = air_world;
+		context.world = solid_world ? &world : nullptr;
 		state_.aero = AeroTelemetry{};
 		for (const auto &contributor : contributors_) {
 			if (contributor->gain == 0.0) {
@@ -120,12 +135,28 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 	integrate(body, mass_, wrench, dt, integrator);
 	state_.time_s += dt;
 
+	// Touching something solid: bounce, and spin from where it was touched.
+	state_.impact_speed_m_s = 0.0;
+	state_.contacts = 0;
+	if (solid_world && guard_radius > 0.0) {
+		Vec3 spheres[kRotorCount + 1];
+		for (int i = 0; i < kRotorCount; ++i) {
+			spheres[i] = params_.rotors[i].position;
+		}
+		spheres[kRotorCount] = {};
+		const ContactReport report = resolve_contacts(body, mass_, world, spheres, kRotorCount + 1, guard_radius,
+				std::clamp(collision.restitution, 0.0, 1.0), std::max(0.0, collision.friction));
+		state_.impact_speed_m_s = report.impact_speed_m_s;
+		state_.contacts = report.contacts;
+	}
+
 	state_.on_ground = false;
 	if (ground_enabled) {
 		const double rest_height = ground_height_m + params_.body.ground_clearance_m;
 		if (body.position.y <= rest_height) {
 			body.position.y = rest_height;
 			if (body.velocity.y < 0.0) {
+				state_.impact_speed_m_s = std::max(state_.impact_speed_m_s, -body.velocity.y);
 				body.velocity.y = 0.0;
 			}
 			// Crude contact friction so the craft settles instead of sliding forever.

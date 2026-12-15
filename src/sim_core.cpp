@@ -1,6 +1,7 @@
 #include "sim_core.h"
 
 #include <algorithm>
+#include <cmath>
 #include <string>
 
 #include <godot_cpp/classes/file_access.hpp>
@@ -45,6 +46,9 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_integrator"), &SimCore::get_integrator);
 	ClassDB::bind_method(D_METHOD("set_ground_enabled", "enabled"), &SimCore::set_ground_enabled);
 	ClassDB::bind_method(D_METHOD("is_ground_enabled"), &SimCore::is_ground_enabled);
+	ClassDB::bind_method(D_METHOD("clear_obstacles"), &SimCore::clear_obstacles);
+	ClassDB::bind_method(D_METHOD("add_obstacle_box", "box", "size"), &SimCore::add_obstacle_box);
+	ClassDB::bind_method(D_METHOD("get_obstacle_count"), &SimCore::get_obstacle_count);
 	ClassDB::bind_method(D_METHOD("set_ambient_air_scale", "scale"), &SimCore::set_ambient_air_scale);
 	ClassDB::bind_method(D_METHOD("get_ambient_air_scale"), &SimCore::get_ambient_air_scale);
 
@@ -91,6 +95,9 @@ String SimCore::apply_preset_json(const String &json_text, bool keep_state) {
 	craft_->sim.integrator = integrator_;
 	craft_->sim.ground_enabled = ground_enabled_;
 	craft_->fc.set_mode(mode_);
+	for (const Box &box : boxes_) {
+		craft_->sim.world.add_box(box.centre, box.orientation, box.size);
+	}
 	reset(to_godot(position));
 	return String();
 }
@@ -147,10 +154,14 @@ int SimCore::advance(double frame_time_s) {
 	if (!craft_) {
 		return 0;
 	}
+	impact_last_frame_ = 0.0;
+	touching_last_frame_ = false;
 	steps_last_frame_ = loop_.advance(frame_time_s, [this](double dt) {
 		previous_ = current_;
 		craft_->step(sticks_, dt);
 		current_ = craft_->sim.state().body;
+		impact_last_frame_ = std::max(impact_last_frame_, craft_->sim.state().impact_speed_m_s);
+		touching_last_frame_ = touching_last_frame_ || craft_->sim.state().contacts > 0;
 	});
 	return steps_last_frame_;
 }
@@ -224,6 +235,14 @@ Dictionary SimCore::get_telemetry() const {
 	d["prop_wash_level"] = s.aero.prop_wash_level; // 0..1: how deep in its own wake
 	d["drag_n"] = propwash::length(s.aero.drag_force_world);
 	d["gust_m_s"] = propwash::length(s.gust_world); // moving air from turbulence
+	d["ceiling_effect_factor"] = s.aero.ceiling_effect_factor; // thrust multiplier under a surface
+	d["wall_pull_n"] = s.aero.wall_pull_n;
+	// Contact with solid things or the ground during the last advance().
+	d["impact_speed_m_s"] = impact_last_frame_; // fastest hit, speed into the surface
+	d["touching"] = touching_last_frame_;
+	d["crash_speed_m_s"] = params.collision.crash_speed_m_s;
+	const propwash::Vec3 up = propwash::rotate(s.body.orientation, { 0.0, 1.0, 0.0 });
+	d["tilt_deg"] = Math::rad_to_deg(std::acos(std::clamp(up.y, -1.0, 1.0))); // the real tilt, 0..180
 	return d;
 }
 
@@ -242,6 +261,25 @@ void SimCore::set_integrator(int integrator) {
 
 int SimCore::get_integrator() const {
 	return integrator_ == propwash::Integrator::RK4 ? 1 : 0;
+}
+
+void SimCore::clear_obstacles() {
+	boxes_.clear();
+	if (craft_) {
+		craft_->sim.world.clear();
+	}
+}
+
+void SimCore::add_obstacle_box(const Transform3D &box, const Vector3 &size) {
+	const Quaternion q = box.basis.orthonormalized().get_rotation_quaternion();
+	Box entry;
+	entry.centre = { box.origin.x, box.origin.y, box.origin.z };
+	entry.orientation = { q.w, q.x, q.y, q.z };
+	entry.size = { size.x, size.y, size.z };
+	boxes_.push_back(entry);
+	if (craft_) {
+		craft_->sim.world.add_box(entry.centre, entry.orientation, entry.size);
+	}
 }
 
 void SimCore::set_ambient_air_scale(double scale) {

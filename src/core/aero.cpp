@@ -79,25 +79,95 @@ double ground_effect_factor(double height_m, double radius_m, double max_factor)
 void GroundEffectContributor::apply(const ContributorContext &context, Wrench &wrench, AeroTelemetry &telemetry) {
 	const AeroParams &aero = context.params->aero;
 	const double radius = context.params->motor.prop_radius_m;
-	if (!context.ground_present || aero.ground_effect_strength <= 0.0 || radius <= 0.0) {
+	if (aero.ground_effect_strength <= 0.0 || radius <= 0.0 || (!context.ground_present && context.world == nullptr)) {
 		return;
 	}
 	const RigidBodyState &body = *context.body;
 	// How squarely the rotors face the ground: none when on edge or inverted.
-	const double facing = rotate(body.orientation, kUp).y;
+	const Vec3 axis = rotate(body.orientation, kUp);
+	const double facing = axis.y;
 	if (facing <= 0.0) {
 		return;
 	}
 	double mean = 0.0;
 	for (int i = 0; i < kRotorCount; ++i) {
 		const Vec3 rotor_world = body.position + rotate(body.orientation, context.params->rotors[static_cast<size_t>(i)].position);
-		// Distance to the ground along the rotor axis.
-		const double height = std::max(0.0, rotor_world.y - context.ground_height_m) / facing;
+		// Distance along the rotor axis to the ground, or to the top of a
+		// solid thing under the rotor (a box, a roof), whichever is nearer.
+		double height = CollisionWorld::kNoHit;
+		if (context.ground_present) {
+			height = std::max(0.0, rotor_world.y - context.ground_height_m) / facing;
+		}
+		if (context.world != nullptr) {
+			height = std::min(height, context.world->ray(rotor_world, axis * -1.0, 4.0 * radius, 1.5 * radius));
+		}
 		const double factor = 1.0 + (ground_effect_factor(height, radius, aero.ground_effect_max) - 1.0) * facing * aero.ground_effect_strength;
 		add_rotor_thrust(context, i, context.rotor_thrust_n[static_cast<size_t>(i)] * (factor - 1.0), wrench);
 		mean += factor / kRotorCount;
 	}
 	telemetry.ground_effect_factor = 1.0 + (mean - 1.0) * gain;
+}
+
+double ceiling_effect_factor(double distance_m, double radius_m, double max_factor) {
+	if (radius_m <= 0.0 || max_factor <= 1.0) {
+		return 1.0;
+	}
+	const double ratio = radius_m / (2.0 * std::max(distance_m, 1e-6));
+	if (ratio >= 1.0) {
+		return max_factor;
+	}
+	return std::min(max_factor, 1.0 / (1.0 - ratio * ratio));
+}
+
+double wall_effect_fraction(double distance_m, double radius_m) {
+	if (radius_m <= 0.0) {
+		return 0.0;
+	}
+	const double ratio = radius_m / std::max(distance_m, 0.5 * radius_m);
+	return std::min(0.1, 0.125 * ratio * ratio);
+}
+
+void SurfaceEffectContributor::apply(const ContributorContext &context, Wrench &wrench, AeroTelemetry &telemetry) {
+	const AeroParams &aero = context.params->aero;
+	const double radius = context.params->motor.prop_radius_m;
+	if (context.world == nullptr || radius <= 0.0 || (aero.ceiling_effect_strength <= 0.0 && aero.wall_effect_strength <= 0.0)) {
+		return;
+	}
+	const RigidBodyState &body = *context.body;
+	const Vec3 axis = rotate(body.orientation, kUp);
+	// The four directions in the rotor plane, for the walls.
+	const Vec3 sideways_body[4] = { { 1.0, 0.0, 0.0 }, { -1.0, 0.0, 0.0 }, { 0.0, 0.0, 1.0 }, { 0.0, 0.0, -1.0 } };
+	const double range = 4.0 * radius;
+	const double min_face = 1.5 * radius;
+	double mean = 0.0;
+	Vec3 pull_world;
+	for (int i = 0; i < kRotorCount; ++i) {
+		const Vec3 mount = context.params->rotors[static_cast<size_t>(i)].position;
+		const Vec3 rotor_world = body.position + rotate(body.orientation, mount);
+		const double thrust = context.rotor_thrust_n[static_cast<size_t>(i)];
+		double factor = 1.0;
+		if (aero.ceiling_effect_strength > 0.0) {
+			const double distance = context.world->ray(rotor_world, axis, range, min_face);
+			factor = 1.0 + (ceiling_effect_factor(distance, radius, aero.ceiling_effect_max) - 1.0) * aero.ceiling_effect_strength;
+			add_rotor_thrust(context, i, thrust * (factor - 1.0), wrench);
+		}
+		mean += factor / kRotorCount;
+		if (aero.wall_effect_strength > 0.0 && thrust > 0.0) {
+			for (const Vec3 &direction_body : sideways_body) {
+				const Vec3 direction = rotate(body.orientation, direction_body);
+				const double distance = context.world->ray(rotor_world, direction, range, min_face);
+				if (distance == CollisionWorld::kNoHit) {
+					continue;
+				}
+				const double force = thrust * wall_effect_fraction(distance, radius) * aero.wall_effect_strength;
+				wrench.force_world += direction * force;
+				wrench.torque_body += cross(mount, direction_body * force);
+				pull_world += direction * force;
+			}
+		}
+	}
+	telemetry.ceiling_effect_factor = 1.0 + (mean - 1.0) * gain;
+	telemetry.wall_pull_n = length(pull_world) * gain;
 }
 
 double prop_wash_band(double descent_over_vh, double in_plane_over_vh) {
