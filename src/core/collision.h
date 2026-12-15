@@ -7,8 +7,8 @@
 // spheres: one around each rotor (the prop guard, or the prop itself) and one
 // at the centre. A sphere that sinks into a box is pushed back out and the
 // craft receives an impulse at the point of contact, so a clipped guard both
-// bounces the craft and sets it spinning. The flat ground is handled
-// separately by QuadSim.
+// bounces the craft and sets it spinning. The flat ground is one more
+// surface, met by the same spheres.
 //
 // The boxes also serve the aerodynamic surface effects (ground, ceiling and
 // wall effect), which ask how far a surface is along a ray.
@@ -60,14 +60,26 @@ private:
 
 struct ContactReport {
 	double impact_speed_m_s = 0.0; // fastest approach speed into a surface this step
-	int contacts = 0;
+	int contacts = 0; // with boxes
+	int ground_contacts = 0;
+};
+
+// The flat ground, for resolve_contacts. The craft's spheres meet it with
+// their own `radius`, which is how high the craft's centre rests on it.
+struct GroundPlane {
+	bool present = false;
+	double height_m = 0.0;
+	double radius = 0.0;
 };
 
 // Pushes the craft's spheres (centres in the body frame, common `radius`) out
 // of the focused boxes and applies the contact impulses. `restitution` is the
 // share of the approach speed returned (0 = dead stop, 1 = perfect bounce);
-// `friction` is the Coulomb coefficient.
+// `friction` is the Coulomb coefficient. The ground, if present, is solved
+// together with the boxes, so a craft can bounce, slide, tip over and lie on
+// its side or back on it.
 ContactReport resolve_contacts(RigidBodyState &body, const MassProperties &mass, const CollisionWorld &world,
-		const Vec3 *spheres_body, int sphere_count, double radius, double restitution, double friction);
+		const Vec3 *spheres_body, int sphere_count, double radius, double restitution, double friction,
+		const GroundPlane &ground = GroundPlane{});
 
 } // namespace propwash

@@ -135,37 +135,27 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 	integrate(body, mass_, wrench, dt, integrator);
 	state_.time_s += dt;
 
-	// Touching something solid: bounce, and spin from where it was touched.
+	// Touching something solid, or the ground: bounce, slide, and spin or
+	// tip from where it was touched.
 	state_.impact_speed_m_s = 0.0;
 	state_.contacts = 0;
-	if (solid_world && guard_radius > 0.0) {
+	state_.on_ground = false;
+	GroundPlane ground;
+	ground.present = ground_enabled;
+	ground.height_m = ground_height_m;
+	// Upright, the craft's centre rests `ground_clearance_m` above the ground.
+	ground.radius = params_.body.ground_clearance_m > 0.0 ? params_.body.ground_clearance_m : guard_radius;
+	if (ground.present || (solid_world && guard_radius > 0.0)) {
 		Vec3 spheres[kRotorCount + 1];
 		for (int i = 0; i < kRotorCount; ++i) {
 			spheres[i] = params_.rotors[i].position;
 		}
 		spheres[kRotorCount] = {};
-		const ContactReport report = resolve_contacts(body, mass_, world, spheres, kRotorCount + 1, guard_radius,
-				std::clamp(collision.restitution, 0.0, 1.0), std::max(0.0, collision.friction));
+		const ContactReport report = resolve_contacts(body, mass_, world, spheres, kRotorCount + 1, solid_world ? guard_radius : 0.0,
+				std::clamp(collision.restitution, 0.0, 1.0), std::max(0.0, collision.friction), ground);
 		state_.impact_speed_m_s = report.impact_speed_m_s;
 		state_.contacts = report.contacts;
-	}
-
-	state_.on_ground = false;
-	if (ground_enabled) {
-		const double rest_height = ground_height_m + params_.body.ground_clearance_m;
-		if (body.position.y <= rest_height) {
-			body.position.y = rest_height;
-			if (body.velocity.y < 0.0) {
-				state_.impact_speed_m_s = std::max(state_.impact_speed_m_s, -body.velocity.y);
-				body.velocity.y = 0.0;
-			}
-			// Crude contact friction so the craft settles instead of sliding forever.
-			const double keep = std::exp(-dt / 0.05);
-			body.velocity.x *= keep;
-			body.velocity.z *= keep;
-			body.angular_velocity = body.angular_velocity * keep;
-			state_.on_ground = true;
-		}
+		state_.on_ground = report.ground_contacts > 0;
 	}
 }
 

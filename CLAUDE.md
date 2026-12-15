@@ -181,8 +181,8 @@ briefly tried bouncing and ceiling/wall suction and heard the sound (not extensi
   bounces with impulses at the contact point (`collision.*`, presets' `collision` block).
   Game rule in `main.gd`: a hit above `crash_speed_m_s`, or lying flipped, ends the flight.
   Ceiling effect, wall pull and ground effect over box tops read the same boxes. **The
-  ceiling and wall formulas and all sizes are estimates.** The flat ground is still the
-  old clamp: no bounce or tipping on landing.
+  ceiling and wall formulas and all sizes are estimates.** The flat ground is a surface in
+  the same solver (bounce, sliding friction, tipping, lying on its side or back).
 - **M7 — latency:** defaults v-sync off, 240 fps cap, two swapchain images. `main.gd` runs
   first in the frame and reads the sticks right before stepping the sim. The overlay's
   stick-to-screen figure is an **estimate** (v-sync wait and scan-out are modelled; radio,

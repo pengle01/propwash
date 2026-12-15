@@ -52,8 +52,8 @@ public:
 	Integrator integrator = Integrator::SemiImplicitEuler;
 	double gravity_m_s2 = 9.80665;
 
-	// Placeholder flat ground until real collisions (M5-M6): stops the craft at
-	// `ground_height_m` and damps it while it rests there.
+	// The flat ground at `ground_height_m`: a surface like any other (bounce,
+	// friction, tipping), on which the craft's centre rests `ground_clearance_m` up.
 	bool ground_enabled = false;
 	double ground_height_m = 0.0;
 

@@ -366,6 +366,122 @@ TEST(ground_effect_is_felt_over_a_box_top_too) {
 	CHECK_NEAR(factor_at({ 1.0, 1.0 + 0.5 * radius, 0.0 }), 1.0, 1e-3); // beside the box: only the far floor
 }
 
+TEST(a_level_drop_onto_the_floor_bounces_and_settles) {
+	const DroneParams params = whoop();
+	const double rest = params.body.ground_clearance_m;
+	QuadSim sim(params);
+	sim.ground_enabled = true;
+	sim.reset({ 0.0, 1.0, 0.0 });
+	double hit = 0.0, rebound_top = 0.0;
+	bool landed = false;
+	for (int i = 0; i < 4000; ++i) {
+		sim.step(kMotorsOff, kDt);
+		hit = std::max(hit, sim.state().impact_speed_m_s);
+		landed = landed || sim.state().on_ground;
+		if (landed) {
+			rebound_top = std::max(rebound_top, sim.state().body.position.y - rest);
+		}
+		CHECK(sim.state().body.position.y > rest - 1e-6); // never into the floor
+	}
+	const double fall = 1.0 - rest;
+	CHECK_NEAR(hit, std::sqrt(2.0 * 9.80665 * fall), 0.05);
+	// It comes back up by restitution squared of the height it fell.
+	CHECK_NEAR(rebound_top, params.collision.restitution * params.collision.restitution * fall, 0.03);
+	CHECK_NEAR(sim.state().body.position.y, rest, 1e-4);
+	CHECK(length(sim.state().body.velocity) < 0.02);
+	CHECK(sim.state().on_ground);
+	CHECK(tilt_deg(sim) < 0.5);
+}
+
+TEST(touching_down_with_sideways_speed_slides_to_a_stop) {
+	const DroneParams params = whoop();
+	QuadSim sim(params);
+	sim.ground_enabled = true;
+	sim.reset({ 0.0, params.body.ground_clearance_m + 0.02, 0.0 });
+	sim.mutable_state().body.velocity = { 1.0, -0.2, 0.0 };
+	for (int i = 0; i < 3000; ++i) {
+		sim.step(kMotorsOff, kDt);
+	}
+	const RigidBodyState &body = sim.state().body;
+	CHECK(length(body.velocity) < 0.02);
+	CHECK(body.position.x > 0.03); // it did slide
+	// No further than friction allows: v^2 / (2 mu g), with some room for the hop.
+	CHECK(body.position.x < 1.5 * 1.0 / (2.0 * params.collision.friction * 9.80665) + 0.1);
+	CHECK(body.position.y < 0.1);
+}
+
+TEST(a_craft_dropped_on_its_edge_or_back_ends_up_lying_still) {
+	const DroneParams params = whoop();
+	for (const double start_tilt : { 85.0, 130.0, 180.0 }) {
+		QuadSim sim(params);
+		sim.ground_enabled = true;
+		sim.reset({ 0.0, 0.5, 0.0 });
+		sim.mutable_state().body.orientation = quat_from_rotation_vector({ 0.0, 0.0, start_tilt / kRadToDeg });
+		for (int i = 0; i < 6000; ++i) {
+			sim.step(kMotorsOff, kDt);
+			CHECK(sim.state().body.position.y > -1e-6);
+		}
+		const RigidBodyState &body = sim.state().body;
+		CHECK(length(body.velocity) < 0.05);
+		CHECK(length(body.angular_velocity) < 0.5);
+		CHECK(body.position.y < 0.06); // lying on the floor, not balanced on an edge
+		CHECK(sim.state().on_ground);
+		if (start_tilt == 180.0) {
+			CHECK(tilt_deg(sim) > 170.0); // dropped on its back, it stays on its back
+		}
+	}
+}
+
+TEST(the_floor_never_adds_energy) {
+	const DroneParams params = whoop();
+	const double weight = params.body.mass_kg * 9.80665;
+	Random random(23);
+	for (int trial = 0; trial < 40; ++trial) {
+		QuadSim sim(params);
+		sim.ground_enabled = true;
+		sim.reset({ 0.0, random.range(0.2, 1.0), 0.0 });
+		RigidBodyState &body = sim.mutable_state().body;
+		body.orientation = quat_from_rotation_vector({ random.range(-3.0, 3.0), random.range(-3.0, 3.0), random.range(-3.0, 3.0) });
+		body.velocity = { random.range(-3.0, 3.0), random.range(-3.0, 1.0), random.range(-3.0, 3.0) };
+		body.angular_velocity = { random.range(-20.0, 20.0), random.range(-20.0, 20.0), random.range(-20.0, 20.0) };
+		double energy = kinetic_energy(sim) + weight * sim.state().body.position.y;
+		for (int i = 0; i < 3000; ++i) {
+			sim.step(kMotorsOff, kDt);
+			const double now = kinetic_energy(sim) + weight * sim.state().body.position.y;
+			// The margin covers the integrator's own rounding and the push back out of the floor.
+			CHECK(now <= energy + 2e-5 * (1.0 + energy));
+			energy = now;
+		}
+		CHECK(length(sim.state().body.velocity) < 0.1); // and it has come to rest
+	}
+}
+
+TEST(armed_on_the_floor_the_craft_sits_still_and_then_takes_off_cleanly) {
+	for (const char *file : { "tinywhoop.json", "five_inch.json" }) {
+		DroneParams params = test::preset_file(file);
+		FlightSim craft(params);
+		craft.sim.ground_enabled = true;
+		craft.reset({ 0.0, params.body.ground_clearance_m, 0.0 });
+		craft.fc.set_mode(FlightMode::Acro);
+		craft.fc.set_armed(true, {});
+		RcInput rc; // sticks centred, throttle at zero: motors at idle
+		for (int i = 0; i < 3000; ++i) {
+			craft.step(rc, kDt);
+		}
+		const RigidBodyState &idle = craft.sim.state().body;
+		CHECK(std::hypot(idle.position.x, idle.position.z) < 0.01); // no creeping about
+		CHECK(tilt_deg(craft.sim) < 1.0);
+		CHECK(craft.sim.state().on_ground);
+		rc.throttle = 0.6;
+		for (int i = 0; i < 1000; ++i) {
+			craft.step(rc, kDt);
+		}
+		CHECK(craft.sim.state().body.position.y > 0.5);
+		CHECK(!craft.sim.state().on_ground);
+		CHECK(tilt_deg(craft.sim) < 3.0);
+	}
+}
+
 TEST(presets_carry_collision_settings_and_the_writer_keeps_them) {
 	for (const char *file : { "five_inch.json", "tinywhoop.json" }) {
 		const DroneParams &params = test::preset_file(file);

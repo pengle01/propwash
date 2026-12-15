@@ -89,7 +89,9 @@ shows the key list and debug figures.
 buildings, walls, the ceiling, boxes. A light touch knocks it and it can fly on; where it was
 touched decides which way it tips and spins. A hit harder than the drone's crash speed (6 m/s
 into the surface for the whoop, 4 m/s for the 5-inch with its open props), or ending up on
-its side or back, ends the flight: press **R**, or switch arm off and on, to restart.
+its side or back, ends the flight: press **R**, or switch arm off and on, to restart. The
+floor behaves the same way: a firm landing bounces, a landing with sideways speed slides
+and can tip the drone over, and dropping it from too high is a crash.
 
 **Ceilings and walls:** close under a ceiling the rotors pull harder, so the drone is sucked
 up against it and stays there until you cut the throttle; beside a wall it is drawn gently

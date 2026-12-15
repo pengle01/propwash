@@ -131,9 +131,11 @@ double CollisionWorld::ray(const Vec3 &origin, const Vec3 &direction, double ran
 }
 
 ContactReport resolve_contacts(RigidBodyState &body, const MassProperties &mass, const CollisionWorld &world,
-		const Vec3 *spheres_body, int sphere_count, double radius, double restitution, double friction) {
+		const Vec3 *spheres_body, int sphere_count, double radius, double restitution, double friction,
+		const GroundPlane &ground) {
 	ContactReport report;
-	if (radius <= 0.0 || world.size() == 0) {
+	const bool boxes = radius > 0.0 && world.size() > 0;
+	if (!boxes && !ground.present) {
 		return report;
 	}
 	struct Touch {
@@ -157,16 +159,13 @@ ContactReport resolve_contacts(RigidBodyState &body, const MassProperties &mass,
 	// pushed out of the first: two rounds.
 	for (int round = 0; round < 2; ++round) {
 		std::vector<Touch> touches;
-		for (int s = 0; s < sphere_count; ++s) {
-			Contact contact;
-			if (!world.sphere_contact(body.position + rotate(body.orientation, spheres_body[s]), radius, contact)) {
-				continue;
-			}
+		int ground_touches = 0;
+		const auto add_touch = [&](const Vec3 &sphere_body, const Vec3 &normal, double sphere_radius, double depth) {
 			Touch touch;
-			touch.normal = contact.normal;
-			touch.normal_body = inverse_rotate(body.orientation, contact.normal);
-			touch.arm = spheres_body[s] - touch.normal_body * radius;
-			touch.depth = contact.depth;
+			touch.normal = normal;
+			touch.normal_body = inverse_rotate(body.orientation, normal);
+			touch.arm = sphere_body - touch.normal_body * sphere_radius;
+			touch.depth = depth;
 			touch.inverse_mass = inverse_effective_mass(mass, touch.arm, touch.normal_body);
 			const double approach = -dot(point_velocity(touch.arm), touch.normal);
 			if (approach > 0.0) {
@@ -174,11 +173,26 @@ ContactReport resolve_contacts(RigidBodyState &body, const MassProperties &mass,
 				touch.leave_speed = approach > kRestSpeed ? restitution * approach : 0.0;
 			}
 			touches.push_back(touch);
+		};
+		for (int s = 0; s < sphere_count; ++s) {
+			const Vec3 centre = body.position + rotate(body.orientation, spheres_body[s]);
+			Contact contact;
+			if (boxes && world.sphere_contact(centre, radius, contact)) {
+				add_touch(spheres_body[s], contact.normal, radius, contact.depth);
+			}
+			if (ground.present) {
+				const double depth = ground.height_m + ground.radius - centre.y;
+				if (depth > 0.0) {
+					add_touch(spheres_body[s], { 0.0, 1.0, 0.0 }, ground.radius, depth);
+					++ground_touches;
+				}
+			}
 		}
 		if (touches.empty()) {
 			break;
 		}
-		report.contacts += static_cast<int>(touches.size());
+		report.contacts += static_cast<int>(touches.size()) - ground_touches;
+		report.ground_contacts += ground_touches;
 
 		// All the contacts are solved together, a little at a time, so two
 		// guards meeting a wall at once share the hit instead of the first
