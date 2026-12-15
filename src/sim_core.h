@@ -83,6 +83,9 @@ public:
 
 	void set_ground_enabled(bool enabled);
 	bool is_ground_enabled() const { return ground_enabled_; }
+	// Scales the ambient gusts of the preset: 1 outdoors, near 0 in a closed room.
+	void set_ambient_air_scale(double scale);
+	double get_ambient_air_scale() const { return ambient_air_scale_; }
 
 private:
 	std::unique_ptr<propwash::FlightSim> craft_;
@@ -91,6 +94,7 @@ private:
 	propwash::RigidBodyState current_;
 	propwash::Integrator integrator_ = propwash::Integrator::SemiImplicitEuler;
 	bool ground_enabled_ = true;
+	double ambient_air_scale_ = 1.0;
 	propwash::FlightMode mode_ = propwash::FlightMode::Acro;
 	propwash::RcInput sticks_;
 	int steps_last_frame_ = 0;

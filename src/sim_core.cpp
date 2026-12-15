@@ -45,11 +45,14 @@ void SimCore::_bind_methods() {
 	ClassDB::bind_method(D_METHOD("get_integrator"), &SimCore::get_integrator);
 	ClassDB::bind_method(D_METHOD("set_ground_enabled", "enabled"), &SimCore::set_ground_enabled);
 	ClassDB::bind_method(D_METHOD("is_ground_enabled"), &SimCore::is_ground_enabled);
+	ClassDB::bind_method(D_METHOD("set_ambient_air_scale", "scale"), &SimCore::set_ambient_air_scale);
+	ClassDB::bind_method(D_METHOD("get_ambient_air_scale"), &SimCore::get_ambient_air_scale);
 
 	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "tick_rate_hz", PROPERTY_HINT_RANGE, "250,2000,1,or_greater"), "set_tick_rate_hz", "get_tick_rate_hz");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "integrator", PROPERTY_HINT_ENUM, "Semi-implicit Euler,RK4"), "set_integrator", "get_integrator");
 	ADD_PROPERTY(PropertyInfo(Variant::INT, "flight_mode", PROPERTY_HINT_ENUM, "Acro,Angle,Horizon"), "set_flight_mode", "get_flight_mode");
 	ADD_PROPERTY(PropertyInfo(Variant::BOOL, "ground_enabled"), "set_ground_enabled", "is_ground_enabled");
+	ADD_PROPERTY(PropertyInfo(Variant::FLOAT, "ambient_air_scale", PROPERTY_HINT_RANGE, "0,3,0.01"), "set_ambient_air_scale", "get_ambient_air_scale");
 }
 
 void SimCore::_ready() {
@@ -103,7 +106,11 @@ void SimCore::reset(const Vector3 &position) {
 	if (!craft_) {
 		return;
 	}
-	craft_->reset({ position.x, position.y, position.z });
+	// Every flight draws its own imperfections, unless the preset fixes the seed.
+	const double fixed_seed = craft_->sim.params().flaws.seed;
+	const std::uint64_t seed = fixed_seed >= 1.0 ? static_cast<std::uint64_t>(fixed_seed) : static_cast<std::uint64_t>(UtilityFunctions::randi()) + 1;
+	craft_->sim.ambient_air_scale = ambient_air_scale_;
+	craft_->reset({ position.x, position.y, position.z }, seed);
 	previous_ = craft_->sim.state().body;
 	current_ = previous_;
 	loop_.reset();
@@ -216,6 +223,7 @@ Dictionary SimCore::get_telemetry() const {
 	d["ground_effect_factor"] = s.aero.ground_effect_factor; // thrust multiplier, 1 = none
 	d["prop_wash_level"] = s.aero.prop_wash_level; // 0..1: how deep in its own wake
 	d["drag_n"] = propwash::length(s.aero.drag_force_world);
+	d["gust_m_s"] = propwash::length(s.gust_world); // moving air from turbulence
 	return d;
 }
 
@@ -234,6 +242,13 @@ void SimCore::set_integrator(int integrator) {
 
 int SimCore::get_integrator() const {
 	return integrator_ == propwash::Integrator::RK4 ? 1 : 0;
+}
+
+void SimCore::set_ambient_air_scale(double scale) {
+	ambient_air_scale_ = scale < 0.0 ? 0.0 : scale;
+	if (craft_) {
+		craft_->sim.ambient_air_scale = ambient_air_scale_;
+	}
 }
 
 void SimCore::set_ground_enabled(bool enabled) {

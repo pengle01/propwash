@@ -9,6 +9,7 @@
 
 #include "core/battery.h"
 #include "core/contributor.h"
+#include "core/flaws.h"
 #include "core/motor.h"
 #include "core/params.h"
 #include "core/rigid_body.h"
@@ -24,6 +25,7 @@ struct SimState {
 	double time_s = 0.0;
 	bool on_ground = false;
 	AeroTelemetry aero;
+	Vec3 gust_world; // moving air this step (turbulence), m/s, on top of the steady wind
 };
 
 class QuadSim {
@@ -55,11 +57,18 @@ public:
 
 	Vec3 wind_world; // steady wind, m/s (world frame)
 
+	// This flight's imperfections (unit draws; sizes come from the parameters)
+	// and the seed of its gusts. reset() restarts the gusts from `flight_seed`.
+	FlightFlaws flaws;
+	std::uint64_t flight_seed = 1;
+	double ambient_air_scale = 1.0; // scales ambient gusts: outdoors 1, a closed room near 0
+
 private:
 	DroneParams params_;
 	MassProperties mass_;
 	SimState state_;
 	std::vector<std::unique_ptr<ForceContributor>> contributors_;
+	GustField gusts_;
 };
 
 } // namespace propwash

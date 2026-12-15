@@ -90,6 +90,15 @@ and **H** shows the key list and debug figures.
 the one to use on a slow computer; high adds bloom, soft contact shading and smoother
 edges. The choice is remembered.
 
+**Drift (imperfections):** a real drone does not lift off straight up, and neither does
+this one. Each flight gets a small level error (Angle and Horizon lean a degree or so one
+way), a gyro offset and noise, motors that are not quite equal, weight slightly off-centre,
+gusts outdoors, and near the ground its own downwash coming back at it. The direction is
+different every flight, so you have to hold a little stick against it, as on the real thing.
+The **Flaws** tab of the tuning panel (**F2**) has one slider for all of it (0 = a perfect
+drone in still air) and a number for each part; a seed other than 0 gives the same drift
+every flight. The sizes are estimates, not measurements of a particular drone.
+
 **Indoor room:** in the map panel (**F3**) choose "Room 3 m x 3 m". It is a practice course
 for a small drone: a 3 m by 3 m room, 2.5 m high, with 3 to 6 hoops of 50 to 60 cm diameter
 standing on stacks of 30 cm boxes, a pillar of boxes in the middle and more in the corners.

@@ -41,6 +41,22 @@
     "ocv_soc": [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1.0],
     "ocv_volts_per_cell": [3.27, 3.69, 3.73, 3.77, 3.80, 3.84, 3.87, 3.95, 4.02, 4.11, 4.20]
   },
+  "imperfections": {
+    "notes": [
+      "What makes a real craft drift. All ESTIMATES; see the 5-inch preset for what each one means.",
+      "A whoop is flown close to floors and walls in its own downwash, and its cheap sensors are less exact."
+    ],
+    "strength": 1.0,
+    "level_error_deg": 1.5,
+    "gyro_bias_deg_s": 0.5,
+    "gyro_noise_deg_s": 1.5,
+    "thrust_mismatch": 0.05,
+    "cg_offset_m": 0.0015,
+    "turbulence_m_s": 0.5,
+    "turbulence_max_hz": 1.0,
+    "recirculation": 0.08,
+    "seed": 0
+  },
   "aerodynamics": {
     "notes": ["ESTIMATES, as everything else in this preset. Ducts are not modelled separately."],
     "air_density_kg_m3": 1.225,

@@ -277,6 +277,7 @@ int main(int argc, char **argv) {
 	params.aero.body_drag_area_m2 = {};
 	params.aero.ground_effect_strength = 0.0;
 	params.aero.prop_wash_strength = 0.0;
+	params.flaws.strength = 0.0;
 	params.motor.prop_effective_pitch_m = 0.0;
 
 	const double throttle = hover_throttle(params);

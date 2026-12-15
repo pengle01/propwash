@@ -31,6 +31,9 @@ bool read_preset(const std::string &path, propwash::DroneParams &out) {
 		std::printf("preset '%s' failed to load: %s\n", path.c_str(), error.c_str());
 		return false;
 	}
+	// A perfect craft in still air unless a test asks otherwise; the sizes
+	// from the file are kept, so a test only has to set the strength.
+	out.flaws.strength = 0.0;
 	return true;
 }
 } // namespace

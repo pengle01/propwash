@@ -64,8 +64,9 @@ per-platform library names).
 ## Layout
 
 - `src/core/` — engine-free sim: maths, rigid body + integrators, motor, battery, mixer,
-  force contributors (`aero.*`: drag, ground effect, prop wash), `QuadSim`, flight controller (rates, filters, PID), `FlightSim`
-  (controller + physics), fixed-step loop, preset loader. **No Godot includes here.**
+  force contributors (`aero.*`: drag, ground effect, prop wash), imperfections (`flaws.*`),
+  `QuadSim`, flight controller (rates, filters, PID), `FlightSim` (controller + physics +
+  sensor errors), fixed-step loop, preset loader. **No Godot includes here.**
 - `src/` — the Godot bridge (`SimCore` node): owns the fixed-step loop and interpolation.
 - `tests/` — unit tests for `src/core/` with a tiny built-in harness (no test dependency).
 - `tools/` — engine-free experiments (tick-rate comparison). `docs/` — their write-ups.
@@ -120,6 +121,7 @@ order follows Betaflight (1 rear right, 2 front right, 3 rear left, 4 front left
   levelling pull that fades with stick deflection and tilt). No GPS modes.
 - Aerodynamics v1: linear + quadratic drag, thrust falling with airspeed, ground effect,
   per-rotor prop wash (uncorrelated thrust noise gated by descent rate; strength slider).
+- Imperfections: sensor errors enter in `FlightSim::step`, airframe and gusts in `QuadSim`.
 
 ## Code style
 
@@ -183,6 +185,12 @@ M4–M8 are verified by tests and scripted flights; the owner has flown M1–M3 
   first in the frame and reads the sticks right before stepping the sim. The overlay's
   stick-to-screen figure is an **estimate** (frame, sim, render measured; v-sync wait and
   scan-out modelled; radio, USB, monitor response excluded). No hardware measurement yet.
+- **Imperfections (drift):** presets' `imperfections` block, Flaws tab in F2. Level error
+  (Angle/Horizon), gyro offset + noise, motor thrust mismatch, off-centre weight, ambient
+  gusts (×0.15 in the room) and own downwash returning near the ground. Each flight draws
+  its direction from a random seed (`seed` ≠ 0 fixes it); strength 0 is bit-identical to
+  the perfect craft. **All sizes are estimates, not matched to a real drone.** Hands-off
+  lift-off drifts roughly 0.2–0.8 m in 3 s (whoop) and up to 1.4 m (5-inch).
 - **M8 — polish (in progress):** done: indoor room course (3 m × 3 m × 2.5 m, 3–6 hoops of
   50–60 cm on stacks of 30 cm boxes, walls and ceiling are crashes; a scripted autopilot
   flew timed laps on three layouts), generated audio (not yet listened to by anyone), main

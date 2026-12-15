@@ -90,6 +90,21 @@ struct AeroParams {
 	double prop_wash_max_hz = 40.0;
 };
 
+// Imperfections of a real craft and of the air (see flaws.h). `strength`
+// scales them all; 0 gives a perfect craft in still air.
+struct FlawParams {
+	double strength = 0.0; // overall slider, 0 = off, 1 = as given below
+	double level_error_deg = 0.0; // how wrong the controller is about level (Angle, Horizon)
+	double gyro_bias_deg_s = 0.0; // constant gyro offset, per axis up to this
+	double gyro_noise_deg_s = 0.0; // gyro noise, RMS per sample
+	double thrust_mismatch = 0.0; // motor-to-motor thrust difference, fraction (0.03 = 3%)
+	double cg_offset_m = 0.0; // centre of mass off the middle of the frame, m
+	double turbulence_m_s = 0.0; // ambient gust speed, RMS, m/s
+	double turbulence_max_hz = 1.0; // fastest gust component
+	double recirculation = 0.0; // own downwash returning near the ground, fraction of its speed
+	double seed = 0.0; // 0 = a different draw every flight; else always this one
+};
+
 // One measured thrust-stand point, used to check the motor fit.
 struct StandPoint {
 	bool present = false;
@@ -110,6 +125,7 @@ struct DroneParams {
 	// rotor acceleration term. false: only the aerodynamic torque k_torque*omega^2.
 	bool reaction_includes_rotor_accel = true;
 	AeroParams aero;
+	FlawParams flaws;
 	FcConfig fc; // flight-controller tune
 	StandPoint stand_point;
 };

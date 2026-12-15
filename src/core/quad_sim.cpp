@@ -2,6 +2,7 @@
 
 #include "core/aero.h"
 
+#include <algorithm>
 #include <cmath>
 #include <utility>
 
@@ -30,6 +31,7 @@ void QuadSim::reset(const Vec3 &position) {
 	state_ = SimState{};
 	state_.body.position = position;
 	step_battery(params_.battery, state_.battery, 0.0, 0.0);
+	gusts_.reset(flight_seed);
 	for (const auto &contributor : contributors_) {
 		contributor->reset();
 	}
@@ -45,17 +47,37 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 	// Battery first, from the previous tick's current.
 	step_battery(params_.battery, state_.battery, state_.total_current_a, dt);
 
-	const Vec3 velocity_body = inverse_rotate(body.orientation, body.velocity - wind_world);
+	// Moving air: the steady wind plus this step's gusts. The downwash speed
+	// for the ground recirculation comes from the last step's thrust.
+	const FlawParams &flaw = params_.flaws;
+	double induced_m_s = 0.0;
+	if (params_.motor.prop_radius_m > 0.0) {
+		const double disc_area = 3.14159265358979323846 * params_.motor.prop_radius_m * params_.motor.prop_radius_m;
+		for (const double thrust : state_.rotor_thrust_n) {
+			induced_m_s += std::sqrt(std::max(0.0, thrust) / (2.0 * params_.aero.air_density_kg_m3 * disc_area)) / kRotorCount;
+		}
+	}
+	state_.gust_world = gusts_.advance(flaw, dt, ambient_air_scale, ground_enabled,
+			body.position.y - ground_height_m, induced_m_s, params_.motor.prop_radius_m);
+	const Vec3 air_world = wind_world + state_.gust_world;
+
+	const Vec3 velocity_body = inverse_rotate(body.orientation, body.velocity - air_world);
 	const Vec3 up{ 0.0, 1.0, 0.0 };
+	// Weight off-centre: every rotor's lever arm is measured from the real centre of mass.
+	const Vec3 cg_offset = flaws.cg_offset * (flaw.strength * flaw.cg_offset_m);
 
 	double thrust_total = 0.0;
 	double current_total = 0.0;
 	Vec3 torque_body;
 	for (int i = 0; i < kRotorCount; ++i) {
-		const RotorMount &rotor = params_.rotors[i];
+		RotorMount rotor = params_.rotors[i];
+		rotor.position = rotor.position - cg_offset;
 		const Vec3 rotor_velocity = velocity_body + cross(body.angular_velocity, rotor.position);
-		const MotorOutput out = step_motor(params_.motor, state_.rotor_omega_rad_s[i], motor_commands[i],
+		MotorOutput out = step_motor(params_.motor, state_.rotor_omega_rad_s[i], motor_commands[i],
 				state_.battery.bus_voltage_v, rotor_velocity.y, dt);
+
+		// No two motors and props are the same: this one is a little strong or weak.
+		out.thrust_n *= std::max(0.5, 1.0 + flaw.strength * flaw.thrust_mismatch * flaws.thrust[static_cast<size_t>(i)]);
 
 		state_.rotor_thrust_n[i] = out.thrust_n;
 		thrust_total += out.thrust_n;
@@ -82,7 +104,7 @@ void QuadSim::step(const std::array<double, kRotorCount> &motor_commands, double
 		context.dt = dt;
 		context.ground_present = ground_enabled;
 		context.ground_height_m = ground_height_m;
-		context.wind_world = wind_world;
+		context.wind_world = air_world;
 		state_.aero = AeroTelemetry{};
 		for (const auto &contributor : contributors_) {
 			if (contributor->gain == 0.0) {

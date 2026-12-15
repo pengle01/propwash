@@ -162,6 +162,21 @@ std::vector<NumberField> aero_fields(AeroParams &a) {
 	};
 }
 
+std::vector<NumberField> flaw_fields(FlawParams &f) {
+	return {
+		{ "strength", &f.strength },
+		{ "level_error_deg", &f.level_error_deg },
+		{ "gyro_bias_deg_s", &f.gyro_bias_deg_s },
+		{ "gyro_noise_deg_s", &f.gyro_noise_deg_s },
+		{ "thrust_mismatch", &f.thrust_mismatch },
+		{ "cg_offset_m", &f.cg_offset_m },
+		{ "turbulence_m_s", &f.turbulence_m_s },
+		{ "turbulence_max_hz", &f.turbulence_max_hz },
+		{ "recirculation", &f.recirculation },
+		{ "seed", &f.seed },
+	};
+}
+
 const char *const kRatesTypeNames[] = { "betaflight", "actual", "kiss", "raceflight", "quick" };
 
 std::string num(double value) {
@@ -356,6 +371,23 @@ bool load_drone_params(const std::string &json_text, DroneParams &out, std::stri
 		}
 	}
 
+	// Optional imperfections; anything left out stays off.
+	if (const JsonValue *flaws = root.find("imperfections"); flaws && flaws->type == JsonValue::Type::Object) {
+		for (const NumberField &field : flaw_fields(p.flaws)) {
+			*field.value = r.number_or(*flaws, field.key, *field.value);
+		}
+		if (r.error.empty()) {
+			const FlawParams &f = p.flaws;
+			if (f.strength < 0.0 || f.level_error_deg < 0.0 || f.gyro_bias_deg_s < 0.0 || f.gyro_noise_deg_s < 0.0 || f.cg_offset_m < 0.0 || f.turbulence_m_s < 0.0 || f.recirculation < 0.0 || f.seed < 0.0) {
+				r.fail("'imperfections' values must not be negative");
+			} else if (f.level_error_deg > 20.0 || f.thrust_mismatch < 0.0 || f.thrust_mismatch > 0.3) {
+				r.fail("need level_error_deg <= 20 and thrust_mismatch in [0, 0.3]");
+			} else if (!(f.turbulence_max_hz > 0.0)) {
+				r.fail("'turbulence_max_hz' must be greater than 0");
+			}
+		}
+	}
+
 	// Optional tune; anything left out keeps its default.
 	if (const JsonValue *fc = root.find("flight_controller"); fc && fc->type == JsonValue::Type::Object) {
 		FcConfig &c = p.fc;
@@ -488,6 +520,14 @@ std::string drone_params_to_json(const DroneParams &params) {
 		o += std::string("    \"") + field.key + "\": " + num(*field.value) + ",\n";
 	}
 	o += "    \"body_drag_area_m2\": [" + num(p.aero.body_drag_area_m2.x) + ", " + num(p.aero.body_drag_area_m2.y) + ", " + num(p.aero.body_drag_area_m2.z) + "]\n  },\n";
+
+	o += "  \"imperfections\": {\n";
+	{
+		const std::vector<NumberField> fields = flaw_fields(p.flaws);
+		for (size_t i = 0; i < fields.size(); ++i) {
+			o += std::string("    \"") + fields[i].key + "\": " + num(*fields[i].value) + (i + 1 < fields.size() ? ",\n" : "\n  },\n");
+		}
+	}
 
 	o += "  \"flight_controller\": {\n";
 	o += std::string("    \"rates_type\": \"") + kRatesTypeNames[static_cast<int>(p.fc.rates_type)] + "\",\n";
